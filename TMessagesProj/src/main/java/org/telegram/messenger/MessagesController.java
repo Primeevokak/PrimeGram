@@ -22420,17 +22420,8 @@ public class MessagesController extends BaseController implements NotificationCe
 
     /** The news_feed app config: the News main tab offered to this user (else Contacts, and the optional Calls tab, as before it). */
     public boolean newsFeedAllowed() {
-        final String v = config.newsFeed.get();
-        if (v == null) return false;
-        switch (v) {
-            case "premium":
-                return getUserConfig().isPremium();
-            case "enabled":
-                return true;
-            default:
-            case "disabled":
-                return false;
-        }
+        // PrimeGram: enable Telegram News tab for all users regardless of Premium status.
+        return true;
     }
 
     /** The Calls main tab takes the place of Settings: the user turned it on, and News are not there instead. */

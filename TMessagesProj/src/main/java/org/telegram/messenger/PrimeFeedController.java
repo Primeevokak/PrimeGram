@@ -287,6 +287,81 @@ public class PrimeFeedController {
         }
     }
 
+    /**
+     * PrimeGram: loads recent cached posts from subscribed broadcast channels out of {@code messages_v2}
+     * for {@link org.telegram.ui.NewsActivity}'s Added tab when Telegram's server-side feed RPC is
+     * restricted (e.g. non-Premium accounts).
+     */
+    public void loadLocalMessagesForNews(int limit, int beforeDate, Utilities.Callback2<ArrayList<TLRPC.Message>, Boolean> callback) {
+        if (callback == null) return;
+        final MessagesController mc = MessagesController.getInstance(currentAccount);
+        final ArrayList<Long> channelDialogIds = new ArrayList<>();
+        for (int i = 0, n = mc.dialogs_dict.size(); i < n; i++) {
+            final TLRPC.Dialog d = mc.dialogs_dict.valueAt(i);
+            if (d == null || d.id >= 0) continue;
+            final TLRPC.Chat chat = mc.getChat(-d.id);
+            if (!ChatObject.isChannelAndNotMegaGroup(chat) || ChatObject.isNotInChat(chat)) continue;
+            channelDialogIds.add(d.id);
+        }
+        if (channelDialogIds.isEmpty()) {
+            AndroidUtilities.runOnUIThread(() -> callback.run(new ArrayList<>(), true));
+            return;
+        }
+        final StringBuilder uidList = new StringBuilder();
+        for (int i = 0; i < channelDialogIds.size(); i++) {
+            if (i > 0) uidList.append(',');
+            uidList.append(channelDialogIds.get(i));
+        }
+        MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
+            final ArrayList<TLRPC.Message> result = new ArrayList<>();
+            boolean endReached = true;
+            try {
+                final SQLiteDatabase database = MessagesStorage.getInstance(currentAccount).getDatabase();
+                final String query = beforeDate > 0
+                        ? String.format(Locale.US,
+                                "SELECT data, mid, date, uid FROM messages_v2 WHERE uid IN (%s) AND date < %d ORDER BY date DESC, mid DESC LIMIT %d",
+                                uidList, beforeDate, limit + 1)
+                        : String.format(Locale.US,
+                                "SELECT data, mid, date, uid FROM messages_v2 WHERE uid IN (%s) ORDER BY date DESC, mid DESC LIMIT %d",
+                                uidList, limit + 1);
+                final SQLiteCursor cursor = database.queryFinalized(query);
+                while (cursor.next()) {
+                    if (result.size() >= limit) {
+                        endReached = false;
+                        break;
+                    }
+                    final NativeByteBuffer data = cursor.byteBufferValue(0);
+                    if (data != null) {
+                        final TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                        if (message != null) {
+                            message.readAttachPath(data, UserConfig.getInstance(currentAccount).clientUserId);
+                            final long uid = cursor.longValue(3);
+                            message.id = cursor.intValue(1);
+                            message.date = cursor.intValue(2);
+                            message.dialog_id = uid;
+                            if (message.peer_id == null) {
+                                message.peer_id = new TLRPC.TL_peerChannel();
+                                message.peer_id.channel_id = -uid;
+                            }
+                            if (message.from_id == null) {
+                                message.from_id = new TLRPC.TL_peerChannel();
+                                message.from_id.channel_id = -uid;
+                            }
+                            message.post = true;
+                            result.add(message);
+                        }
+                        data.reuse();
+                    }
+                }
+                cursor.dispose();
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+            final boolean finalEndReached = endReached;
+            AndroidUtilities.runOnUIThread(() -> callback.run(result, finalEndReached));
+        });
+    }
+
     private void deliver(int classGuid, int queryLoadIndex, ArrayList<MessageObject> msgs, boolean isEnd) {
         AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(
                 NotificationCenter.messagesDidLoad,

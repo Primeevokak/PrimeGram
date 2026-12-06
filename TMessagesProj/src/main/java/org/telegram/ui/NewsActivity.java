@@ -212,7 +212,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         View emptyView;
         FlickerLoadingView loadingView;
         int caughtUpMessage = Utilities.random.nextInt(3);
-        boolean loading, loaded, endReached, error, refreshPending, refreshing, retryRefresh;
+        boolean loading, loaded, endReached, error, premiumError, localFallback, refreshPending, refreshing, retryRefresh;
+        int localBeforeDate;
         boolean cacheLoading, cacheLoaded, openRefreshInFlight, wantsOpenRefresh, hasNewer;
         long lastRefreshTime;
         TL_feed.FeedPosition offset, readPosition;
@@ -538,10 +539,18 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             } else if ((page == SEARCH || !state.refreshing && state.cacheLoaded) && (state.loading || !state.loaded)) {
                 items.add(UItem.asFlicker(-10, FlickerLoadingView.FEED_ITEM));
             } else if (state.error) {
-                if (state.emptyView == null) state.emptyView = page == SEARCH ? createEmptySearchView(context) : createEmptyFeedView(context, state.caughtUpMessage);
+                if (state.emptyView == null) {
+                    if (page == SEARCH) state.emptyView = createEmptySearchView(context);
+                    else if (page == 0 && state.premiumError) state.emptyView = createNoPremiumRecsView(context);
+                    else state.emptyView = createEmptyFeedView(context, state.caughtUpMessage);
+                }
                 items.add(UItem.asFullscreenCustom(state.emptyView, 0, true));
             } else if (!state.loading && state.loaded && (items.isEmpty() || state.endReached && page != SEARCH)) {
-                if (state.emptyView == null) state.emptyView = page == SEARCH ? createEmptySearchView(context) : createEmptyFeedView(context, state.caughtUpMessage);
+                if (state.emptyView == null) {
+                    if (page == SEARCH) state.emptyView = createEmptySearchView(context);
+                    else if (page == 0 && state.premiumError) state.emptyView = createNoPremiumRecsView(context);
+                    else state.emptyView = createEmptyFeedView(context, state.caughtUpMessage);
+                }
                 if (items.isEmpty()) {
                     items.add(UItem.asFullscreenCustom(state.emptyView, 0, true));
                 } else {
@@ -860,6 +869,29 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         return empty;
     }
 
+    private View createNoPremiumRecsView(Context context) {
+        FrameLayout empty = new FrameLayout(context);
+        LinearLayout content = new LinearLayout(context);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(24), dp(24), dp(24), dp(24));
+        empty.addView(content, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+
+        RLottieImageView sticker = new RLottieImageView(context);
+        sticker.setAnimation(R.raw.utyan_empty, 130, 130);
+        sticker.setAutoRepeat(true);
+        sticker.playAnimation();
+        content.addView(sticker, LayoutHelper.createLinear(130, 130, Gravity.CENTER_HORIZONTAL));
+
+        TextView subtitle = new TextView(context);
+        subtitle.setText("У вас нет Telegram Premium, в связи с чем отсутствуют рекомендуемые каналы");
+        subtitle.setTextSize(15);
+        ThemeBind.textColor(subtitle, Theme.key_windowBackgroundWhiteGrayText, getResourceProvider());
+        subtitle.setGravity(Gravity.CENTER);
+        content.addView(subtitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 16, 0, 0));
+        return empty;
+    }
+
     @Override public boolean isSupportEdgeToEdge() { return true; }
 
     @Override protected boolean useSimpleActionBar() { return true; }
@@ -906,6 +938,16 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         if (refresh && state.refreshLayout != null) state.refreshLayout.setRefreshing(true);
         state.loading = true;
         state.error = false;
+        state.premiumError = false;
+        if (page == ADDED) {
+            if (refresh) {
+                state.localFallback = false;
+                state.localBeforeDate = 0;
+            } else if (state.localFallback) {
+                loadLocalAddedFeed(state, false);
+                return;
+            }
+        }
         update(state);
         if (refresh) requestAds(page);
         TLObject request;
@@ -990,7 +1032,15 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                     state.offset.id = last.id;
                 }
             } else if (!(response instanceof TL_feed.TL_feedMessagesNotModified)) {
+                if (page == ADDED) {
+                    loadLocalAddedFeed(state, refresh);
+                    return;
+                }
                 state.error = true;
+                if (page == 0 && !getUserConfig().isPremium()) {
+                    state.premiumError = true;
+                    state.emptyView = null;
+                }
             }
             if (!state.error) {
                 // Recommendations are fresh batches, not fixed-size history pages.
@@ -1025,6 +1075,50 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             });
         }));
         getConnectionsManager().bindRequestToGuid(requestId, classGuid);
+    }
+
+    private void loadLocalAddedFeed(FeedState state, boolean refresh) {
+        state.loading = true;
+        state.localFallback = true;
+        final int beforeDate = refresh ? 0 : state.localBeforeDate;
+        org.telegram.messenger.PrimeFeedController.getInstance(currentAccount).loadLocalMessagesForNews(PAGE_SIZE, beforeDate, (messages, endReached) -> {
+            if (destroyed) return;
+            state.loading = false;
+            boolean cascade = refresh || !state.loaded;
+            state.loaded = true;
+            state.refreshing = false;
+            state.error = false;
+            if (refresh) {
+                state.items.clear();
+                state.messageKeys.clear();
+                state.albums.clear();
+                state.recs.clear();
+                state.postIds.clear();
+                state.emptyView = null;
+                state.caughtUpMessage = Utilities.random.nextInt(3);
+                state.offset = null;
+                state.endReached = false;
+                state.heights.clear();
+                state.localBeforeDate = 0;
+            }
+            int added = 0;
+            int minDate = state.localBeforeDate;
+            for (TLRPC.Message message : messages) {
+                if (addMessage(state, message)) added++;
+                if (minDate == 0 || message.date < minDate) {
+                    minDate = message.date;
+                }
+            }
+            state.localBeforeDate = minDate;
+            state.endReached = endReached || messages.isEmpty() || (added == 0 && !refresh);
+            cascade &= state.list != null;
+            if (cascade) state.list.adapter.update(false);
+            else update(state);
+            if (refresh && state.list != null) state.list.scrollToPosition(0);
+            if (cascade) cascade(state.list);
+            if (refresh && state.refreshLayout != null) state.refreshLayout.setRefreshing(false);
+            updateNewPostsPill(ADDED, true);
+        });
     }
 
     private void cascade(UniversalRecyclerView list) {
@@ -1081,7 +1175,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void markVisibleRead(FeedState state) {
-        if (destroyed || state.list == null) return;
+        if (destroyed || state.list == null || state.localFallback) return;
         int first = state.list.layoutManager.findFirstVisibleItemPosition();
         int last = state.list.layoutManager.findLastVisibleItemPosition();
         if (first < 0) return;
