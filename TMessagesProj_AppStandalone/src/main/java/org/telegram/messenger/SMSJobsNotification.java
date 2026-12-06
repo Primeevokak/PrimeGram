@@ -46,7 +46,7 @@ public class SMSJobsNotification extends Service {
             // to read a flag that is false. That is how eight databases used to open at once the
             // moment the app went to the background.
             MessagesController controller = MessagesController.getInstanceIfCreated(currentAccount);
-            showNotification = controller != null && controller.smsjobsStickyNotificationEnabled;
+            showNotification = controller != null && controller.config.smsjobsStickyNotificationEnabled.get();
         }
         if (showNotification) {
             showNotification = (

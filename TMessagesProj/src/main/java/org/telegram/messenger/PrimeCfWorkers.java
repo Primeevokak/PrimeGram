@@ -64,11 +64,10 @@ public final class PrimeCfWorkers {
             "wandering-dawn-9800.artem-ponkratov-2000.workers.dev",
     };
 
-    /** How long a worker that just failed sits out before being tried again - short, because a
-     *  Worker hitting its free daily quota recovers on its own, and a transient network blip
-     *  clears in seconds; long enough that a genuinely dead one does not eat every connection's
-     *  first attempt. */
-    private static final long SICK_COOLDOWN_MS = 5 * 60_000L;
+    /** How long a worker that just failed sits out before being tried again - matches
+     *  tg-ws-proxy v1.12.0's {@code FAILURE_COOLDOWN} (60s) for network/5xx errors, while
+     *  HTTP 429 (Cloudflare Workers free-tier daily quota) backs off until UTC midnight. */
+    private static final long SICK_COOLDOWN_MS = 60_000L;
     private static final java.util.concurrent.ConcurrentHashMap<String, Long> sickUntil = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.Random RANDOM = new java.util.Random();
 
@@ -147,7 +146,18 @@ public final class PrimeCfWorkers {
     }
 
     public static void markSick(String domain) {
-        sickUntil.put(domain, System.currentTimeMillis() + SICK_COOLDOWN_MS);
+        markSick(domain, 0);
+    }
+
+    /** Marks a worker domain as temporarily unavailable based on failure type (v1.12.0). */
+    public static void markSick(String domain, int httpStatus) {
+        final long now = System.currentTimeMillis();
+        if (httpStatus == 429) {
+            final long msUntilUtcMidnight = 86_400_000L - (now % 86_400_000L);
+            sickUntil.put(domain, now + Math.max(SICK_COOLDOWN_MS, msUntilUtcMidnight));
+        } else if (httpStatus <= 0 || httpStatus >= 500) {
+            sickUntil.put(domain, now + SICK_COOLDOWN_MS);
+        }
     }
 
     public static void markHealthy(String domain) {

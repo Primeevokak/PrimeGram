@@ -185,7 +185,7 @@ public final class PrimeHookCatalog {
         add("org.telegram.ui.Stories.StoriesController", "Истории", CONTENT);
         add("org.telegram.ui.Stories.recorder.StoryRecorder", "Создание историй", UI);
         add("org.telegram.ui.CameraScene", "Камера", CONTENT);
-        add("org.telegram.ui.Components.InstantCameraView", "Видеосообщения (кружки)", CONTENT);
+        add("org.telegram.ui.Components.InstantCameraView2", "Видеосообщения (кружки)", CONTENT);
         add("org.telegram.ui.ActionBar.BaseFragment", "Основа всех экранов", UI);
         add("org.telegram.ui.ActionBar.ActionBarLayout", "Навигация между экранами", UI,
                 "presentFragment", "открытие экранов");

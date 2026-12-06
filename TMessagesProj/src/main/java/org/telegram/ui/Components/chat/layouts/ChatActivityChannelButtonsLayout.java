@@ -176,6 +176,14 @@ public class ChatActivityChannelButtonsLayout extends FrameLayout implements Fac
         buttonHolders[buttonId].visibilityAnimator.setValue(show, animated);
     }
 
+    private boolean centerMenuVisible;
+
+    public void setCenterMenuVisible(boolean visible) {
+        centerMenuVisible = visible;
+        container.setAlpha(visible ? 0 : 1);
+        invalidate();
+    }
+
     private BlurredBackgroundDrawable containerDrawable;
     public void setupDrawableForContainer() {
         final boolean flat = org.telegram.messenger.NonIslandHelper.chatElements();
@@ -532,7 +540,7 @@ public class ChatActivityChannelButtonsLayout extends FrameLayout implements Fac
 
     @Override
     protected boolean drawChild(@NonNull Canvas canvas, View child, long drawingTime) {
-        if (child == container && containerDrawable != null) {
+        if (child == container && containerDrawable != null && !centerMenuVisible) {
             computeContainerRect(tmpRect);
             if (!org.telegram.messenger.NonIslandHelper.chatElements()) {
                 // PrimeGram: BlurredBackgroundDrawable insets its own visible shape INWARD from
@@ -558,7 +566,7 @@ public class ChatActivityChannelButtonsLayout extends FrameLayout implements Fac
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
         final int accentAlpha = (int) (255 * totalVisibilityFactor * animatorCenterAccentBackground.getFloatValue());
-        if (accentAlpha > 0) {
+        if (accentAlpha > 0 && !centerMenuVisible) {
             // PrimeGram: this used to be computed independently from totalWidthLeft/Right +
             // dp(10)/dp(9) against this view's own (56dp) height, never in sync with container's
             // real (44dp, dp(7)-margin) bounds - a second, permanently oversized rounded-rect
