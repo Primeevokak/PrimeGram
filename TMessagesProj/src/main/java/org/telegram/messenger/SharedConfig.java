@@ -749,11 +749,11 @@ public class SharedConfig {
     }
 
     public static boolean isAutoplayVideo() {
-        return LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_VIDEOS);
+        return !PrimeTweaks.narrowNetworkMode() && LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_VIDEOS);
     }
 
     public static boolean isAutoplayGifs() {
-        return LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_GIFS);
+        return !PrimeTweaks.narrowNetworkMode() && LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_GIFS);
     }
 
     public static boolean isPassportConfigLoaded() {

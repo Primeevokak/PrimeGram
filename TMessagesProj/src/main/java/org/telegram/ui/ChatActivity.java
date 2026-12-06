@@ -47356,7 +47356,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void updateBackground() {
-        if (contentView == null || parentThemeDelegate != null) {
+        if (contentView == null) {
             return;
         }
         if (contentView.getBackgroundImage() != null) {

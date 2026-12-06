@@ -699,6 +699,7 @@ public class FileUploadOperation {
                     startUploadRequests();
                 }
             } else {
+                FileLog.e("FileUploadOperation failed: path=" + uploadingFilePath + " part=" + currentRequestPartNum + " isBig=" + isBigFile + " error=" + (error != null ? error.code + " " + error.text : response));
                 state = 4;
                 delegate.didFailedUploadingFile(FileUploadOperation.this);
                 cleanup();

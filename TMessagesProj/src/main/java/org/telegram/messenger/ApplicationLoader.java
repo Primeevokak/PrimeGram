@@ -448,6 +448,12 @@ public class ApplicationLoader extends Application {
         // Already applied in attachBaseContext(), the earliest hook available - kept out of here
         // now, not duplicated.
         super.onCreate();
+        // The widget engine's isolated process (and any Android isolated/AppZygote process) has no
+        // UserManager, SharedPreferences, files, network or accounts: none of the client starts there.
+        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()
+                || (Build.VERSION.SDK_INT >= 28 && android.os.Process.isIsolated())) {
+            return;
+        }
         PrimeStartupTrace.mark("Application.onCreate");
 
         // As early as possible so it catches crashes from the rest of startup too, not just
@@ -519,11 +525,6 @@ public class ApplicationLoader extends Application {
             if (UserConfig.getInstance(a).isClientActivated()) {
                 org.telegram.messenger.blocks.PrimeBlocksRuntime.getInstance(a).attach();
             }
-        }
-
-        // The widget engine's isolated process has no files, network or accounts: none of the client starts there.
-        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
-            return;
         }
 
         // AndroidUtilities must be initialized before FileLog

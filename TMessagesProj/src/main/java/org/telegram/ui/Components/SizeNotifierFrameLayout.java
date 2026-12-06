@@ -187,12 +187,21 @@ public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colora
 
         @Override
         protected void onDraw(Canvas canvas) {
-            if (backgroundDrawable == null || skipBackgroundDrawing) {
+            if (skipBackgroundDrawing) {
                 if (giftContainer != null) {
                     giftContainer.hide();
                 }
                 return;
             }
+            if (backgroundDrawable == null) {
+                canvas.drawColor(Theme.getColor(Theme.key_windowBackgroundWhite, getResourceProvider()));
+                if (giftContainer != null) {
+                    giftContainer.hide();
+                }
+                return;
+            }
+            // Draw an opaque fallback base behind clipped/translucent wallpapers so previous fragments never bleed through.
+            canvas.drawColor(Theme.getColor(Theme.key_windowBackgroundWhite, getResourceProvider()));
             Drawable newDrawable = getNewDrawable();
             boolean newMotion = getNewDrawableMotion();
             if (newDrawable != backgroundDrawable && newDrawable != null) {

@@ -444,6 +444,7 @@ public class WidgetEngineService extends Service {
             }
             byte[] sandbox = null, validator = null, renderer = null;
             for (String line : manifest.split("\n")) {
+                line = line.trim();
                 if (line.isEmpty()) continue;
                 String[] fields = line.split(" ", 2);
                 byte[] value = asset(source, fields[1]);

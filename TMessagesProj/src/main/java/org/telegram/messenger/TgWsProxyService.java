@@ -2787,13 +2787,14 @@ public class TgWsProxyService extends Service {
                 final boolean secure = modes[m];
                 final long startedAt = System.currentTimeMillis();
                 Socket socket = null;
+                final int wsTimeoutMs = PrimeTweaks.narrowNetworkMode() ? 8000 : 3000;
                 try {
                     if (secure) {
-                        socket = createTlsSocketWithIpv4Preference(domain, 443, 3000);
+                        socket = createTlsSocketWithIpv4Preference(domain, 443, wsTimeoutMs);
                     } else {
-                        socket = connectWithIpv4Preference(domain, 80, 3000);
+                        socket = connectWithIpv4Preference(domain, 80, wsTimeoutMs);
                         socket.setTcpNoDelay(true);
-                        socket.setSoTimeout(3000);
+                        socket.setSoTimeout(wsTimeoutMs);
                     }
                     wsHandshake(socket, domain, dcId, false, path);
                     workerSecureFirst = secure;

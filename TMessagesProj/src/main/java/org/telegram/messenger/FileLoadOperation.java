@@ -303,24 +303,32 @@ public class FileLoadOperation {
         // bump below - PrimeDownloadBoost.currentParams() returns stock params by itself whenever
         // its mode is OFF or a proxy is active, so this only ever pushes chunk size/concurrency
         // UP from whatever the stock logic below would have picked, never down.
-        int[] boost = PrimeDownloadBoost.currentParams();
-        if (boost[0] > 1024 * 128 && !forceSmallChunk) {
-            downloadChunkSizeBig = boost[0];
-            maxDownloadRequests = boost[1];
-            maxDownloadRequestsBig = boost[1];
-        } else if ((preloadPrefixSize > 0 || MessagesController.getInstance(currentAccount).config.getfileExperimentalParams.get()) && !forceSmallChunk) {
-            downloadChunkSizeBig = 1024 * 512;
-            maxDownloadRequests = 8;
-            maxDownloadRequestsBig = 8;
+        if (PrimeTweaks.narrowNetworkMode()) {
+            downloadChunkSizeBig = 1024 * 64;
+            maxDownloadRequests = 1;
+            maxDownloadRequestsBig = 1;
+            maxDownloadRequestsAnimation = 1;
+            downloadConnectionsCount = 1;
         } else {
-            downloadChunkSizeBig = 1024 * 128;
-            maxDownloadRequests = 4;
-            maxDownloadRequestsBig = 4;
-        }
-        if (isStory) {
-            // On slow connections the first part of a visible story arrives sooner when parts are small.
-            downloadChunkSizeBig = 1024 * 128;
-            maxDownloadRequestsBig = 8;
+            int[] boost = PrimeDownloadBoost.currentParams();
+            if (boost[0] > 1024 * 128 && !forceSmallChunk) {
+                downloadChunkSizeBig = boost[0];
+                maxDownloadRequests = boost[1];
+                maxDownloadRequestsBig = boost[1];
+            } else if ((preloadPrefixSize > 0 || MessagesController.getInstance(currentAccount).config.getfileExperimentalParams.get()) && !forceSmallChunk) {
+                downloadChunkSizeBig = 1024 * 512;
+                maxDownloadRequests = 8;
+                maxDownloadRequestsBig = 8;
+            } else {
+                downloadChunkSizeBig = 1024 * 128;
+                maxDownloadRequests = 4;
+                maxDownloadRequestsBig = 4;
+            }
+            if (isStory) {
+                // On slow connections the first part of a visible story arrives sooner when parts are small.
+                downloadChunkSizeBig = 1024 * 128;
+                maxDownloadRequestsBig = 8;
+            }
         }
         maxCdnParts = (int) (FileLoader.DEFAULT_MAX_FILE_SIZE / downloadChunkSizeBig);
     }
@@ -867,6 +875,12 @@ public class FileLoadOperation {
     // Snapshot the policy for this operation, including its connection pool.
     // Streams use it too, like TDLib, which shares one downloader between streaming and downloads.
     private void updateDownloadByteBudget() {
+        if (PrimeTweaks.narrowNetworkMode()) {
+            useDownloadByteBudget = false;
+            downloadConnectionsCount = 1;
+            currentMaxDownloadRequests = 1;
+            return;
+        }
         useDownloadByteBudget = !MessagesController.getInstance(currentAccount).config.downloadImprovementKillswitch.get() &&
                 totalBytesCount > 0 && key == null && !encryptFile && !isPreloadVideoOperation && preloadPrefixSize == 0;
         if (useDownloadByteBudget) {

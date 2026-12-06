@@ -1502,7 +1502,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
      * priority, which the loader raises.
      */
     private void prefetch(int page) {
-        if (destroyed || page < 0 || page >= feeds.length) return;
+        if (destroyed || page < 0 || page >= feeds.length || org.telegram.messenger.PrimeTweaks.narrowNetworkMode()) return;
         FeedState state = feeds[page];
         UniversalRecyclerView list = state.list;
         if (list == null || list.adapter == null || state.items.isEmpty()) return;

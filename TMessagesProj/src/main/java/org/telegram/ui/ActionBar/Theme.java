@@ -9314,7 +9314,9 @@ public class Theme {
             applyChatServiceMessageColor(null, null, drawable);
             applyChatMessageSelectedBackgroundColor(null, drawable);
         }
-        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didSetNewWallpapper);
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didSetNewWallpapper);
+        }
         return drawable;
     }
 

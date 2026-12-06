@@ -110,6 +110,7 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
     private static final int ID_MAIN_TABS_HIDE = 143;
     private static final int ID_VPN_GUARD = 144;
     private static final int ID_VPN_GUARD_WHITELIST = 145;
+    private static final int ID_NARROW_NETWORK = 159;
     private static final int ID_WHATS_NEW = 146;
     private static final int ID_VLESS_CUSTOM_KEY = 147;
     private static final int ID_BATTERY_DIAG = 148;
@@ -313,6 +314,9 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
         steps.add(org.telegram.messenger.PrimeGuide.step(SECTION_CONNECTION, ID_VPN_GUARD,
                 "Отключать прокси при включённом VPN",
                 "Держать локальный прокси и системный VPN включёнными одновременно почти всегда бессмысленно — они начинают мешать друг другу. Этот переключатель сам гасит прокси, пока активен VPN, и снова включает его, когда VPN пропадает.\n\nСписок исключений ниже нужен для случаев, когда Android по соображениям приватности не сообщает приложению, какое именно VPN-приложение сейчас работает — тогда решение принимает общий переключатель, а исключения позволяют сделать по-другому для конкретных приложений."));
+        steps.add(org.telegram.messenger.PrimeGuide.step(SECTION_CONNECTION, ID_NARROW_NETWORK,
+                "Работа в узких сетях",
+                "Режим для медленного и ограниченного интернета (до 256 КБ/с): уменьшает размер чанков и число одновременных загрузок, отключает фоновую предзагрузку и автовоспроизведение, а также задаёт строгий приоритет загрузки: сначала текст, затем медиа, и только в конце гифки и стикеры."));
 
         // ── Приватность ─────────────────────────────────────────────────────────────────
         steps.add(org.telegram.messenger.PrimeGuide.step(SECTION_ROOT, ID_SECTION_BASE + SECTION_PRIVACY,
@@ -1805,6 +1809,11 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
             }
             endCard(items);
             items.add(UItem.asShadow("Прокси выключается сам, пока активен системный VPN, и включается обратно, когда VPN пропадает — держать оба сразу обычно бессмысленно. В списке исключений можно отметить VPN-приложения, при которых прокси трогать не нужно; Android по соображениям приватности не всегда сообщает, какое именно VPN-приложение сейчас активно — если он не сказал, решает общий переключатель выше."));
+
+            row(check(ID_NARROW_NETWORK, IconBackgroundColors.BLUE, R.drawable.msg_speed,
+                    "Работа в узких сетях", org.telegram.messenger.PrimeTweaks.narrowNetworkMode()));
+            endCard(items);
+            items.add(UItem.asShadow("Режим для сетей до 256 КБ/с: снижает размер чанков и количество параллельных загрузок, отключает фоновую предзагрузку и автовоспроизведение, а также выставляет приоритет загрузки: 1. Текст -> 2. Медиа -> 3. Гифки и стикеры."));
         }
 
         if (section == SECTION_PRIVACY) {
@@ -2615,6 +2624,11 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
             listView.adapter.update(true);
         } else if (item.id == ID_VPN_GUARD_WHITELIST) {
             showVpnWhitelistPicker();
+        } else if (item.id == ID_NARROW_NETWORK) {
+            org.telegram.messenger.PrimeTweaks.set(
+                    org.telegram.messenger.PrimeTweaks.NARROW_NETWORK_MODE,
+                    !org.telegram.messenger.PrimeTweaks.narrowNetworkMode());
+            listView.adapter.update(true);
         } else if (item.id == ID_AUTO_UPDATES) {
             SharedPreferences preferences = MessagesController.getGlobalMainSettings();
             boolean enabled = preferences.getBoolean("primegram_auto_updates", true);

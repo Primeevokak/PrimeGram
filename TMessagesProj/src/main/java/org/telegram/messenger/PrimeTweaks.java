@@ -86,6 +86,9 @@ public class PrimeTweaks {
      */
     public static final String OPTIMIZATIONS = "prime_optimizations";
 
+    /** Throttles media concurrency, chunk size and background preloads for <=256 KB/s networks. */
+    public static final String NARROW_NETWORK_MODE = "prime_narrow_network";
+
     /** Drops the avatar, name, number and username block from Telegram's own settings screen. */
     public static final String HIDE_SETTINGS_HEADER = "prime_hide_settings_header";
     /** Shows your username in place of the logo on the chat list. */
@@ -159,6 +162,7 @@ public class PrimeTweaks {
     private static int maxVideoHeight;
     private static boolean roundVideoRearCamera;
     private static boolean optimizations = true;
+    private static boolean narrowNetworkMode;
     private static boolean hideSettingsHeader;
     private static boolean mainTitleUsername;
     private static boolean hideEmojiStatus;
@@ -237,6 +241,7 @@ public class PrimeTweaks {
             maxVideoHeight = p.getInt(MAX_VIDEO_HEIGHT, 0);
             roundVideoRearCamera = p.getBoolean(ROUND_VIDEO_REAR, false);
             optimizations = p.getBoolean(OPTIMIZATIONS, true);
+            narrowNetworkMode = p.getBoolean(NARROW_NETWORK_MODE, false);
             hideSettingsHeader = p.getBoolean(HIDE_SETTINGS_HEADER, false);
             mainTitleUsername = p.getBoolean(MAIN_TITLE_USERNAME, false);
             hideEmojiStatus = p.getBoolean(HIDE_EMOJI_STATUS, false);
@@ -564,5 +569,11 @@ public class PrimeTweaks {
     public static int stickerSize() {
         ensureLoaded();
         return stickerSize;
+    }
+
+    /** True when "Работа в узких сетях" is enabled in Connection settings. */
+    public static boolean narrowNetworkMode() {
+        ensureLoaded();
+        return narrowNetworkMode;
     }
 }
