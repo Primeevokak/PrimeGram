@@ -391,7 +391,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
         upload = new TelegramRoundVideoUpload(currentAccount, secretChat);
         activeOutputResolution = SharedSettings.roundVideoOutputResolution.get();
         session = new RoundVideoSession.Builder(getContext(), textureView)
-                .setOutputDirectory(new File(ApplicationLoader.getFilesDirFixed(), "cache"))
+                .setOutputDirectory(org.telegram.messenger.FileLoader.getDirectory(org.telegram.messenger.FileLoader.MEDIA_DIR_CACHE))
                 .setInitialFacing(org.telegram.messenger.PrimeTweaks.roundVideoRearCamera()
                         ? RoundVideoSession.CameraFacing.BACK
                         : SharedSettings.roundVideoLastCamera.get())
