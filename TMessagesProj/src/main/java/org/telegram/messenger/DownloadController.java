@@ -637,6 +637,11 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public boolean canDownloadMedia(MessageObject messageObject) {
+        if (PrimeTweaks.narrowNetworkMode()) {
+            if (messageObject.type == MessageObject.TYPE_STORY || messageObject.isGif() || messageObject.isAnyKindOfSticker()) {
+                return false;
+            }
+        }
         if (messageObject.type == MessageObject.TYPE_STORY) {
             if (!SharedConfig.isAutoplayVideo()) return false;
             TLRPC.TL_messageMediaStory mediaStory = (TLRPC.TL_messageMediaStory) MessageObject.getMedia(messageObject);
@@ -655,6 +660,10 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public boolean canDownloadMedia(int type, long size) {
+        if (PrimeTweaks.narrowNetworkMode()) {
+            return (type == AUTODOWNLOAD_TYPE_PHOTO || type == AUTODOWNLOAD_TYPE_AUDIO)
+                    && size > 0 && size <= 128 * 1024;
+        }
         Preset preset;
         int networkType = ApplicationLoader.getAutodownloadNetworkType();
         if (networkType == StatsController.TYPE_WIFI) {

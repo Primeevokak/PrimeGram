@@ -45,6 +45,7 @@ import androidx.annotation.Keep;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.telegram.utils.wallpaper.WallpaperFiles;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.DialogObject;
@@ -1304,7 +1305,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         if (TextUtils.isEmpty(selectedBackgroundSlug) || !Theme.DEFAULT_BACKGROUND_SLUG.equals(selectedBackgroundSlug) && object == null) {
             if (!Theme.COLOR_BACKGROUND_SLUG.equals(selectedBackgroundSlug) && selectedColor != 0) {
                 if (themeInfo.overrideWallpaper != null) {
-                    addedColorWallpaper = new ColorWallpaper(selectedBackgroundSlug, selectedColor, selectedGradientColor1, selectedGradientColor2, selectedGradientColor3, selectedGradientRotation, selectedIntensity, selectedBackgroundMotion, new File(ApplicationLoader.getFilesDirFixed(), themeInfo.overrideWallpaper.fileName));
+                    addedColorWallpaper = new ColorWallpaper(selectedBackgroundSlug, selectedColor, selectedGradientColor1, selectedGradientColor2, selectedGradientColor3, selectedGradientRotation, selectedIntensity, selectedBackgroundMotion, null);
                     addedColorWallpaper.pattern = pattern;
                     wallPapers.add(0, addedColorWallpaper);
                 }
@@ -1318,13 +1319,12 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 wallPapers.add(0, addedColorWallpaper);
             } else {
                 if (themeInfo.overrideWallpaper != null && !allWallPapersDict.containsKey(selectedBackgroundSlug)) {
-                    File filesDirectory = ApplicationLoader.getFilesDirFixed();
                     File regularFile = TextUtils.isEmpty(themeInfo.overrideWallpaper.fileName)
                             ? null
-                            : new File(filesDirectory, themeInfo.overrideWallpaper.fileName);
+                            : WallpaperFiles.userPicture(themeInfo.overrideWallpaper.fileName);
                     File originalFile = TextUtils.isEmpty(themeInfo.overrideWallpaper.originalFileName)
                             ? null
-                            : new File(filesDirectory, themeInfo.overrideWallpaper.originalFileName);
+                            : WallpaperFiles.userPicture(themeInfo.overrideWallpaper.originalFileName);
                     File displayFile = originalFile != null && originalFile.isFile()
                             ? originalFile
                             : regularFile != null && regularFile.isFile()

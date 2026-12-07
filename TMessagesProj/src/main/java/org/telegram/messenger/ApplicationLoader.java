@@ -82,9 +82,6 @@ public class ApplicationLoader extends Application {
     @Override
     protected void attachBaseContext(Context base) {
         super.attachBaseContext(base);
-        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
-            return;
-        }
         // PrimeGram: was only called from onCreate() - too late on some OEM launchers/API levels,
         // where the very first Activity window (and on API 31+, the SplashScreen-API preview) can
         // already be resolving its theme/background off the process's Configuration before
@@ -413,8 +410,10 @@ public class ApplicationLoader extends Application {
         BillingController.getInstance().startConnection();
         // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
         // frame does not wait for it.
-        AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(
-                () -> org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext)), 3000);
+        AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(() -> {
+            org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext);
+            org.telegram.ui.Dictation.DictationLid.ensureOnStartup(applicationContext);
+        }), 3000);
         PrimeStartupTrace.mark("postInitApplication end");
     }
 
@@ -429,6 +428,7 @@ public class ApplicationLoader extends Application {
         if (user != null) {
             MessagesController.getInstance(account).putUser(user, true);
             SendMessagesHelper.getInstance(account).checkUnsentMessages();
+            FeedReports.resume(account);
         }
     }
 
@@ -448,8 +448,10 @@ public class ApplicationLoader extends Application {
         // Already applied in attachBaseContext(), the earliest hook available - kept out of here
         // now, not duplicated.
         super.onCreate();
-        // Android also starts Application in the isolated widget process, which cannot read app preferences.
-        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
+        // The widget engine's isolated process (and any Android isolated/AppZygote process) has no
+        // UserManager, SharedPreferences, files, network or accounts: none of the client starts there.
+        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()
+                || (Build.VERSION.SDK_INT >= 28 && android.os.Process.isIsolated())) {
             return;
         }
         PrimeStartupTrace.mark("Application.onCreate");
@@ -658,6 +660,10 @@ public class ApplicationLoader extends Application {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // The widget engine's isolated process skips the client's start in onCreate, and so does every callback after it.
+        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
+            return;
+        }
         try {
             LocaleController.getInstance().onDeviceConfigurationChange(newConfig);
             AndroidUtilities.checkDisplaySize(applicationContext, newConfig);

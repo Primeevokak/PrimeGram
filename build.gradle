@@ -5,13 +5,13 @@ buildscript {
         google()
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.13.2'
+        classpath 'com.android.tools.build:gradle:9.5.2'
         classpath 'com.google.gms:google-services:4.5.0'
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0"
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10"
         // PrimeGram: the plugin engine. Chaquopy may be applied to exactly one module per app, so
         // it is applied to TMessagesProj — the engine and the Python SDK live beside the rest of
         // the client, and every app module inherits them without being told about Python at all.
-        classpath 'com.chaquo.python:gradle:16.1.0'
+        classpath 'com.chaquo.python:gradle:17.2.0'
     }
 }
 repositories {
@@ -31,25 +31,6 @@ subprojects {
         android {
             androidResources {
                 ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:!optional:!licences:!*stmary*:!*eufb*'
-            }
-        }
-    }
-
-    if (project.projectDir.absolutePath.contains('/TMessagesProj_Modules/media/')) {
-        project.plugins.withId('com.android.library') {
-            project.android {
-                if (namespace == null) {
-                    def manifestFile = file("${project.projectDir}/src/main/AndroidManifest.xml")
-
-                    if (manifestFile.exists()) {
-                        def manifest = new XmlSlurper().parse(manifestFile)
-                        def manifestPackage = manifest.@package.text()
-
-                        if (manifestPackage) {
-                            namespace manifestPackage
-                        }
-                    }
-                }
             }
         }
     }

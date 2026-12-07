@@ -1080,6 +1080,15 @@ public class FileLoader extends BaseController {
         operation.setDelegate(fileLoadOperationDelegate);
 
         loadOperationPaths.put(finalFileName, operation);
+        if (PrimeTweaks.narrowNetworkMode() && priority < FileLoaderPriorityQueue.PRIORITY_VALUE_MAX) {
+            final boolean isGifOrSticker = isStory
+                    || (document != null && (MessageObject.isGifDocument(document) || MessageObject.isStickerDocument(document) || MessageObject.isAnimatedStickerDocument(document, true)))
+                    || (imageLocation != null && (imageLocation.imageType == IMAGE_TYPE_ANIMATION || imageLocation.imageType == IMAGE_TYPE_LOTTIE))
+                    || (parentObject instanceof MessageObject && (((MessageObject) parentObject).isGif() || ((MessageObject) parentObject).isAnyKindOfSticker()));
+            if (isGifOrSticker) {
+                priority = FileLoaderPriorityQueue.PRIORITY_VALUE_LOW;
+            }
+        }
         operation.setPriority(priority);
         if (stream == null) {
             stream = FileStreamLoadOperation.allStreams.get(documentId);

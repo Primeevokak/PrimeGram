@@ -110,6 +110,7 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
     private static final int ID_MAIN_TABS_HIDE = 143;
     private static final int ID_VPN_GUARD = 144;
     private static final int ID_VPN_GUARD_WHITELIST = 145;
+    private static final int ID_NARROW_NETWORK = 159;
     private static final int ID_WHATS_NEW = 146;
     private static final int ID_VLESS_CUSTOM_KEY = 147;
     private static final int ID_BATTERY_DIAG = 148;
@@ -317,6 +318,9 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
         steps.add(org.telegram.messenger.PrimeGuide.step(SECTION_CONNECTION, ID_VPN_GUARD,
                 "Отключать прокси при включённом VPN",
                 "Держать локальный прокси и системный VPN включёнными одновременно почти всегда бессмысленно — они начинают мешать друг другу. Этот переключатель сам гасит прокси, пока активен VPN, и снова включает его, когда VPN пропадает.\n\nСписок исключений ниже нужен для случаев, когда Android по соображениям приватности не сообщает приложению, какое именно VPN-приложение сейчас работает — тогда решение принимает общий переключатель, а исключения позволяют сделать по-другому для конкретных приложений."));
+        steps.add(org.telegram.messenger.PrimeGuide.step(SECTION_CONNECTION, ID_NARROW_NETWORK,
+                "Работа в узких сетях",
+                "Режим для медленного и ограниченного интернета (до 256 КБ/с): уменьшает размер чанков и число одновременных загрузок, отключает фоновую предзагрузку и автовоспроизведение, а также задаёт строгий приоритет загрузки: сначала текст, затем медиа, и только в конце гифки и стикеры."));
 
         // ── Приватность ─────────────────────────────────────────────────────────────────
         steps.add(org.telegram.messenger.PrimeGuide.step(SECTION_ROOT, ID_SECTION_BASE + SECTION_PRIVACY,
@@ -1814,6 +1818,11 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
             }
             endCard(items);
             items.add(UItem.asShadow("Прокси выключается сам, пока активен системный VPN, и включается обратно, когда VPN пропадает — держать оба сразу обычно бессмысленно. В списке исключений можно отметить VPN-приложения, при которых прокси трогать не нужно; Android по соображениям приватности не всегда сообщает, какое именно VPN-приложение сейчас активно — если он не сказал, решает общий переключатель выше."));
+
+            row(check(ID_NARROW_NETWORK, IconBackgroundColors.BLUE, R.drawable.msg_speed,
+                    "Работа в узких сетях", org.telegram.messenger.PrimeTweaks.narrowNetworkMode()));
+            endCard(items);
+            items.add(UItem.asShadow("Режим для сетей до 256 КБ/с: снижает размер чанков и количество параллельных загрузок, отключает фоновую предзагрузку и автовоспроизведение, а также выставляет приоритет загрузки: 1. Текст -> 2. Медиа -> 3. Гифки и стикеры."));
         }
 
         if (section == SECTION_PRIVACY) {
@@ -2066,10 +2075,8 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
         if (section == SECTION_MEDIA_CAMERA) {
             row(tweak(ID_ROUND_VIDEO_REAR, IconBackgroundColors.ORANGE, R.drawable.msg_camera,
                     "Кружочки с основной камеры", org.telegram.messenger.PrimeTweaks.ROUND_VIDEO_REAR));
-            row(check(ID_CAMERA2, IconBackgroundColors.BLUE, R.drawable.msg_photo_settings,
-                    "Camera2 API", org.telegram.messenger.SharedConfig.isUsingCamera2(currentAccount)));
             endCard(items);
-            items.add(UItem.asShadow("Обычно кружочки всегда начинаются с фронтальной камеры, и переключение стоит нажатия и заметного перезапуска картинки.\n\nCamera2 — более новый интерфейс камеры Android: лучше автофокус и экспозиция, но на части прошивок он работает хуже старого. Переключатель есть и в отладочном меню Telegram, здесь он просто на виду. Важно: на съёмку фото и видео он сейчас не влияет — в самом Telegram Camera2 для основной камеры отключён в коде, — так что меняет он поведение только кружочков."));
+            items.add(UItem.asShadow("Обычно кружочки всегда начинаются с фронтальной камеры, и переключение стоит нажатия и заметного перезапуска картинки."));
         }
 
         if (section == SECTION_MEDIA_TRANSLATE) {
@@ -2217,24 +2224,24 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
 
         if (section == SECTION_PREMIUM_CHATS) {
             row(button(ID_LIMIT_FOLDERS, IconBackgroundColors.BLUE, R.drawable.msg_limit_folder,
-                    "Максимальное количество папок", String.valueOf(messagesController.dialogFiltersLimitPremium)));
+                    "Максимальное количество папок", String.valueOf(messagesController.config.dialogFiltersLimitPremium.get())));
             row(button(ID_LIMIT_PINNED_FOLDER, IconBackgroundColors.CYAN, R.drawable.msg_limit_pin,
-                    "Закрепленные чаты в папке", String.valueOf(messagesController.dialogFiltersPinnedLimitPremium)));
+                    "Закрепленные чаты в папке", String.valueOf(messagesController.config.dialogFiltersPinnedLimitPremium.get())));
             row(button(ID_LIMIT_PINNED_SAVED, IconBackgroundColors.ORANGE, R.drawable.msg_saved,
-                    "Закрепленные чаты в Избранном", String.valueOf(messagesController.savedDialogsPinnedLimitPremium)));
+                    "Закрепленные чаты в Избранном", String.valueOf(messagesController.config.savedDialogsPinnedLimitPremium.get())));
             row(button(ID_LIMIT_CHATS_IN_FOLDER, IconBackgroundColors.GREEN, R.drawable.msg_limit_chats,
-                    "Максимально чатов в папке", String.valueOf(messagesController.dialogFiltersChatsLimitPremium)));
+                    "Максимально чатов в папке", String.valueOf(messagesController.config.dialogFiltersChatsLimitPremium.get())));
             row(button(ID_LIMIT_CHANNELS, IconBackgroundColors.PURPLE, R.drawable.msg_limit_groups,
-                    "Лимит каналов и супергрупп", String.valueOf(messagesController.channelsLimitPremium)));
+                    "Лимит каналов и супергрупп", String.valueOf(messagesController.config.channelsLimitPremium.get())));
             endCard(items);
             items.add(UItem.asShadow("Увеличенные лимиты для структуры ваших переписок и папок."));
         }
 
         if (section == SECTION_PREMIUM_MEDIA) {
             row(button(ID_LIMIT_GIFS, IconBackgroundColors.BLUE, R.drawable.msg_gif,
-                    "Лимит сохраненных GIF", String.valueOf(messagesController.savedGifsLimitPremium)));
+                    "Лимит сохраненных GIF", String.valueOf(messagesController.config.savedGifsLimitPremium.get())));
             row(button(ID_LIMIT_STICKERS, IconBackgroundColors.ORANGE, R.drawable.msg_fave,
-                    "Лимит избранных стикеров", String.valueOf(messagesController.stickersFavedLimitPremium)));
+                    "Лимит избранных стикеров", String.valueOf(messagesController.config.stickersFavedLimitPremium.get())));
             row(button(ID_LIMIT_RECENT_STICKERS, IconBackgroundColors.CYAN, R.drawable.msg_recent,
                     "Лимит недавних стикеров", String.valueOf(messagesController.maxRecentStickersCount)));
             endCard(items);
@@ -2243,11 +2250,11 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
 
         if (section == SECTION_PREMIUM_PROFILE) {
             row(button(ID_LIMIT_PUBLIC_LINKS, IconBackgroundColors.GREEN, R.drawable.msg_limit_links,
-                    "Лимит публичных ссылок", String.valueOf(messagesController.publicLinksLimitPremium)));
+                    "Лимит публичных ссылок", String.valueOf(messagesController.config.publicLinksLimitPremium.get())));
             row(button(ID_LIMIT_CAPTION, IconBackgroundColors.BLUE_DEEP, R.drawable.msg_photo_text2,
-                    "Лимит символов в описании медиа", String.valueOf(messagesController.captionLengthLimitPremium)));
+                    "Лимит символов в описании медиа", String.valueOf(messagesController.config.captionLengthLimitPremium.get())));
             row(button(ID_LIMIT_ABOUT, IconBackgroundColors.GRAY, R.drawable.msg_addbio,
-                    "Лимит символов в разделе «О себе»", String.valueOf(messagesController.aboutLengthLimitPremium)));
+                    "Лимит символов в разделе «О себе»", String.valueOf(messagesController.config.aboutLengthLimitPremium.get())));
             endCard(items);
             items.add(UItem.asShadow("Символьные ограничения для описания медиафайлов и био вашего аккаунта."));
         }
@@ -2421,11 +2428,6 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
                     .edit()
                     .putBoolean("logsEnabled", org.telegram.messenger.BuildVars.LOGS_ENABLED = !org.telegram.messenger.BuildVars.LOGS_ENABLED)
                     .commit();
-            listView.adapter.update(true);
-        } else if (item.id == ID_CAMERA2) {
-            // Upstream state, not ours: the same value the debug menu toggles, so the two screens
-            // can never disagree about it.
-            org.telegram.messenger.SharedConfig.toggleUseCamera2(currentAccount);
             listView.adapter.update(true);
         } else if (item.id == ID_ADBLOCK_UPDATE) {
             updateAdBlockLists();
@@ -2635,6 +2637,11 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
             listView.adapter.update(true);
         } else if (item.id == ID_VPN_GUARD_WHITELIST) {
             showVpnWhitelistPicker();
+        } else if (item.id == ID_NARROW_NETWORK) {
+            org.telegram.messenger.PrimeTweaks.set(
+                    org.telegram.messenger.PrimeTweaks.NARROW_NETWORK_MODE,
+                    !org.telegram.messenger.PrimeTweaks.narrowNetworkMode());
+            listView.adapter.update(true);
         } else if (item.id == ID_AUTO_UPDATES) {
             SharedPreferences preferences = MessagesController.getGlobalMainSettings();
             boolean enabled = preferences.getBoolean("primegram_auto_updates", true);
@@ -2673,25 +2680,25 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
         } else if (item.id == ID_CHECK_UPDATES) {
             org.telegram.messenger.PrimeUpdater.checkUpdate(getContext(), true);
         } else if (item.id == ID_LIMIT_FOLDERS) {
-            showNumberInputDialog(item.id, "Количество папок", "Укажите максимальное число папок с чатами:", messagesController.dialogFiltersLimitPremium, 20, 1, 100);
+            showNumberInputDialog(item.id, "Количество папок", "Укажите максимальное число папок с чатами:", messagesController.config.dialogFiltersLimitPremium.get(), 20, 1, 100);
         } else if (item.id == ID_LIMIT_PINNED_FOLDER) {
-            showNumberInputDialog(item.id, "Закрепы в папке", "Укажите максимальное количество закрепленных чатов внутри одной папки:", messagesController.dialogFiltersPinnedLimitPremium, 10, 1, 100);
+            showNumberInputDialog(item.id, "Закрепы в папке", "Укажите максимальное количество закрепленных чатов внутри одной папки:", messagesController.config.dialogFiltersPinnedLimitPremium.get(), 10, 1, 100);
         } else if (item.id == ID_LIMIT_PINNED_SAVED) {
-            showNumberInputDialog(item.id, "Закрепы в Избранном", "Укажите максимальное количество закрепов внутри Избранного:", messagesController.savedDialogsPinnedLimitPremium, 6, 1, 100);
+            showNumberInputDialog(item.id, "Закрепы в Избранном", "Укажите максимальное количество закрепов внутри Избранного:", messagesController.config.savedDialogsPinnedLimitPremium.get(), 6, 1, 100);
         } else if (item.id == ID_LIMIT_CHATS_IN_FOLDER) {
-            showNumberInputDialog(item.id, "Чатов в папке", "Укажите максимальное число чатов в одной папке:", messagesController.dialogFiltersChatsLimitPremium, 200, 1, 1000);
+            showNumberInputDialog(item.id, "Чатов в папке", "Укажите максимальное число чатов в одной папке:", messagesController.config.dialogFiltersChatsLimitPremium.get(), 200, 1, 1000);
         } else if (item.id == ID_LIMIT_CHANNELS) {
-            showNumberInputDialog(item.id, "Лимит каналов", "Укажите максимальное число каналов и супергрупп, в которых вы можете состоять:", messagesController.channelsLimitPremium, 1000, 10, 10000);
+            showNumberInputDialog(item.id, "Лимит каналов", "Укажите максимальное число каналов и супергрупп, в которых вы можете состоять:", messagesController.config.channelsLimitPremium.get(), 1000, 10, 10000);
         } else if (item.id == ID_LIMIT_GIFS) {
-            showNumberInputDialog(item.id, "Сохраненные GIF", "Укажите максимальный лимит сохраненных гифок:", messagesController.savedGifsLimitPremium, 400, 10, 5000);
+            showNumberInputDialog(item.id, "Сохраненные GIF", "Укажите максимальный лимит сохраненных гифок:", messagesController.config.savedGifsLimitPremium.get(), 400, 10, 5000);
         } else if (item.id == ID_LIMIT_STICKERS) {
-            showNumberInputDialog(item.id, "Избранные стикеры", "Укажите максимальный лимит избранных стикеров:", messagesController.stickersFavedLimitPremium, 200, 5, 2000);
+            showNumberInputDialog(item.id, "Избранные стикеры", "Укажите максимальный лимит избранных стикеров:", messagesController.config.stickersFavedLimitPremium.get(), 200, 5, 2000);
         } else if (item.id == ID_LIMIT_PUBLIC_LINKS) {
-            showNumberInputDialog(item.id, "Публичные ссылки", "Укажите максимальный лимит публичных ссылок / юзернеймов:", messagesController.publicLinksLimitPremium, 20, 1, 200);
+            showNumberInputDialog(item.id, "Публичные ссылки", "Укажите максимальный лимит публичных ссылок / юзернеймов:", messagesController.config.publicLinksLimitPremium.get(), 20, 1, 200);
         } else if (item.id == ID_LIMIT_CAPTION) {
-            showNumberInputDialog(item.id, "Символов в описании", "Укажите лимит символов в описании к медиа:", messagesController.captionLengthLimitPremium, 4096, 100, 50000);
+            showNumberInputDialog(item.id, "Символов в описании", "Укажите лимит символов в описании к медиа:", messagesController.config.captionLengthLimitPremium.get(), 4096, 100, 50000);
         } else if (item.id == ID_LIMIT_ABOUT) {
-            showNumberInputDialog(item.id, "Символов в «О себе»", "Укажите лимит символов в описании профиля «О себе»:", messagesController.aboutLengthLimitPremium, 140, 20, 2000);
+            showNumberInputDialog(item.id, "Символов в «О себе»", "Укажите лимит символов в описании профиля «О себе»:", messagesController.config.aboutLengthLimitPremium.get(), 140, 20, 2000);
         } else if (item.id == ID_SUPPORT_PROJECT) {
             try {
                 org.telegram.messenger.browser.Browser.openUrl(getContext(), "http://t.me/send?start=IVqCWWqPk6AA");
@@ -4186,22 +4193,16 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
         SharedPreferences.Editor editor = messagesController.getMainSettings().edit();
 
         if (id == ID_LIMIT_FOLDERS) {
-            messagesController.dialogFiltersLimitPremium = value;
             editor.putInt("dialogFiltersLimitPremium", value);
         } else if (id == ID_LIMIT_PINNED_FOLDER) {
-            messagesController.dialogFiltersPinnedLimitPremium = value;
             editor.putInt("dialogFiltersPinnedLimitPremium", value);
         } else if (id == ID_LIMIT_PINNED_SAVED) {
-            messagesController.savedDialogsPinnedLimitPremium = value;
             editor.putInt("savedDialogsPinnedLimitPremium", value);
         } else if (id == ID_LIMIT_CHANNELS) {
-            messagesController.channelsLimitPremium = value;
             editor.putInt("channelsLimitPremium", value);
         } else if (id == ID_LIMIT_GIFS) {
-            messagesController.savedGifsLimitPremium = value;
             editor.putInt("savedGifsLimitPremium", value);
         } else if (id == ID_LIMIT_STICKERS) {
-            messagesController.stickersFavedLimitPremium = value;
             editor.putInt("stickersFavedLimitPremium", value);
         } else if (id == ID_LIMIT_RECENT_STICKERS) {
             messagesController.maxRecentStickersCount = value;
@@ -4210,20 +4211,17 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
             MessagesController.getGlobalMainSettings().edit()
                     .putInt(MessagesController.PRIME_RECENT_STICKERS_KEY, value).apply();
         } else if (id == ID_LIMIT_CHATS_IN_FOLDER) {
-            messagesController.dialogFiltersChatsLimitPremium = value;
             editor.putInt("dialogFiltersChatsLimitPremium", value);
         } else if (id == ID_LIMIT_PUBLIC_LINKS) {
-            messagesController.publicLinksLimitPremium = value;
             editor.putInt("publicLinksLimitPremium", value);
         } else if (id == ID_LIMIT_CAPTION) {
-            messagesController.captionLengthLimitPremium = value;
             editor.putInt("captionLengthLimitPremium", value);
         } else if (id == ID_LIMIT_ABOUT) {
-            messagesController.aboutLengthLimitPremium = value;
             editor.putInt("aboutLengthLimitPremium", value);
         }
 
         editor.apply();
+        messagesController.config.load(messagesController.getMainSettings());
         if (listView != null && listView.adapter != null) {
             listView.adapter.update(true);
         }

@@ -1654,11 +1654,11 @@ public class TgWsProxyService extends Service {
     }
 
     private static class WsConnection {
-        final SSLSocket tlsSocket;
+        final Socket tlsSocket;
         final String domain;
         final long createdAt;
 
-        WsConnection(SSLSocket tlsSocket, String domain) {
+        WsConnection(Socket tlsSocket, String domain) {
             this.tlsSocket = tlsSocket;
             this.domain = domain;
             this.createdAt = System.currentTimeMillis();
@@ -1799,7 +1799,7 @@ public class TgWsProxyService extends Service {
         return 30_000L; // matches 12.9.0.6
     }
 
-    private static boolean isPooledConnectionAlive(SSLSocket socket) {
+    private static boolean isPooledConnectionAlive(Socket socket) {
         try {
             socket.setSoTimeout(1);
             int b = socket.getInputStream().read();
@@ -2062,7 +2062,7 @@ public class TgWsProxyService extends Service {
     }
 
     private WsConnection connectToWebSocket(int dcId, boolean isMedia) {
-        // Flowseal v1.11.4: direct WebSocket for mapped DCs, then Worker, then CF domains.
+        // Flowseal v1.12.0: direct WebSocket for mapped DCs, then Worker (TLS + HTTP fallback), then CF domains.
         if (!forcedDomain().isEmpty()) {
             return tryDomainRotationConnect(dcId, isMedia);
         }
@@ -2338,7 +2338,7 @@ public class TgWsProxyService extends Service {
                 client.close();
                 return;
             }
-            SSLSocket tlsSocket = wsConn.tlsSocket;
+            Socket tlsSocket = wsConn.tlsSocket;
             String chosenDomain = wsConn.domain;
 
             // Генерируем relay init для DC
@@ -2541,21 +2541,30 @@ public class TgWsProxyService extends Service {
         }
     }
 
-    private void wsHandshake(SSLSocket socket, String domain) throws IOException {
+    private static class WsHandshakeException extends IOException {
+        final int statusCode;
+
+        WsHandshakeException(int statusCode, String message) {
+            super(message);
+            this.statusCode = statusCode;
+        }
+    }
+
+    private void wsHandshake(Socket socket, String domain) throws IOException {
         wsHandshake(socket, domain, 2, false);
     }
 
-    private void wsHandshake(SSLSocket socket, String domain, int dcId) throws IOException {
+    private void wsHandshake(Socket socket, String domain, int dcId) throws IOException {
         wsHandshake(socket, domain, dcId, false);
     }
 
-    private void wsHandshake(SSLSocket socket, String domain, int dcId, boolean isUnified) throws IOException {
+    private void wsHandshake(Socket socket, String domain, int dcId, boolean isUnified) throws IOException {
         wsHandshake(socket, domain, dcId, isUnified, isUnified ? ("/apiws?dc=" + dcId) : "/apiws");
     }
 
     private static final java.util.concurrent.atomic.AtomicLong wsAttemptCounter = new java.util.concurrent.atomic.AtomicLong();
 
-    private void wsHandshake(SSLSocket socket, String domain, int dcId, boolean isUnified, String path) throws IOException {
+    private void wsHandshake(Socket socket, String domain, int dcId, boolean isUnified, String path) throws IOException {
         final long attemptId = wsAttemptCounter.incrementAndGet();
         byte[] keyBytes = new byte[16];
         RANDOM.nextBytes(keyBytes);
@@ -2579,16 +2588,14 @@ public class TgWsProxyService extends Service {
                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n" +
                "\r\n";
 
-        // Everything here exists to answer one question when a connect fails: what did THIS
-        // specific attempt actually look like on the wire, and what did Cloudflare's edge say
-        // back - not just "503", but which edge (cf-ray encodes the POP/colo), what TLS was
-        // actually negotiated (version/cipher/ALPN - a mismatch here from what a browser sends
-        // is exactly the kind of thing that gets an edge to treat a client as automated), and
-        // which local (srcPort, thread) attempt this was, so concurrent attempts in the log can
-        // be told apart instead of reading as one continuous mess.
-        socket.startHandshake();
-        SSLSession session = socket.getSession();
-        logInfo("[ws#" + attemptId + "] TLS negotiated: " + session.getProtocol() + " / " + session.getCipherSuite());
+        if (socket instanceof SSLSocket) {
+            SSLSocket ssl = (SSLSocket) socket;
+            ssl.startHandshake();
+            SSLSession session = ssl.getSession();
+            logInfo("[ws#" + attemptId + "] TLS negotiated: " + session.getProtocol() + " / " + session.getCipherSuite());
+        } else {
+            logInfo("[ws#" + attemptId + "] Plain HTTP WebSocket upgrade");
+        }
 
         OutputStream out = socket.getOutputStream();
         InputStream in = socket.getInputStream();
@@ -2622,7 +2629,14 @@ public class TgWsProxyService extends Service {
     private static void verifyWsUpgrade(String response, String key) throws IOException {
         final String[] lines = response.split("\r\n");
         if (!lines[0].matches("HTTP/1\\.[01] 101(?: .*)?")) {
-            throw new IOException("WebSocket upgrade failed: " + lines[0]);
+            int statusCode = 0;
+            final String[] parts = lines[0].split(" ");
+            if (parts.length >= 2) {
+                try {
+                    statusCode = Integer.parseInt(parts[1]);
+                } catch (NumberFormatException ignored) {}
+            }
+            throw new WsHandshakeException(statusCode, "WebSocket upgrade failed: " + lines[0]);
         }
         String accept = null;
         for (int i = 1; i < lines.length; i++) {
@@ -2811,6 +2825,8 @@ public class TgWsProxyService extends Service {
      * user and has a request budget attached to their Cloudflare account; spending it while the
      * ordinary route works would be rude.
      */
+    private static volatile boolean workerSecureFirst = true;
+
     private WsConnection connectThroughWorker(int dcId, boolean isMedia, String destIp) {
         if (destIp == null || destIp.isEmpty()) {
             return null;
@@ -2826,31 +2842,49 @@ public class TgWsProxyService extends Service {
             return null;
         }
         final String path = "/apiws?dst=" + destIp + "&dc=" + dcId;
+        final boolean[] modes = workerSecureFirst ? new boolean[]{true, false} : new boolean[]{false, true};
         int attempts = 0;
         for (String domain : domains) {
-            final long startedAt = System.currentTimeMillis();
-            SSLSocket socket = null;
-            try {
-                socket = createTlsSocketWithIpv4Preference(domain, 443, 3000);
-                wsHandshake(socket, domain, dcId, false, path);
-                PrimeCfWorkers.markHealthy(domain);
-                noteDcConnectOutcome(dcId, isMedia, true, false);
-                primeTraceConnect("proxy: DC" + dcId + (isMedia ? "m" : "") + " up via worker "
-                        + domain + " in " + (System.currentTimeMillis() - startedAt) + " ms");
-                logInfo("Connected through worker " + domain + " -> " + destIp + " (DC" + dcId + ")");
-                return new WsConnection(socket, domain);
-            } catch (Exception e) {
-                logError("Worker " + domain + " failed: " + e.getMessage(), null);
-                if (socket != null) {
-                    try {
-                        socket.close();
-                    } catch (IOException ignored) {
+            for (int m = 0; m < modes.length; m++) {
+                final boolean secure = modes[m];
+                final long startedAt = System.currentTimeMillis();
+                Socket socket = null;
+                final int wsTimeoutMs = PrimeTweaks.narrowNetworkMode() ? 8000 : 3000;
+                try {
+                    if (secure) {
+                        socket = createTlsSocketWithIpv4Preference(domain, 443, wsTimeoutMs);
+                    } else {
+                        socket = connectWithIpv4Preference(domain, 80, wsTimeoutMs);
+                        socket.setTcpNoDelay(true);
+                        socket.setSoTimeout(wsTimeoutMs);
                     }
-                }
-                PrimeCfWorkers.markSick(domain);
-                if (++attempts >= 3) {
+                    wsHandshake(socket, domain, dcId, false, path);
+                    workerSecureFirst = secure;
+                    PrimeCfWorkers.markHealthy(domain);
+                    noteDcConnectOutcome(dcId, isMedia, true, false);
+                    primeTraceConnect("proxy: DC" + dcId + (isMedia ? "m" : "") + " up via worker "
+                            + domain + (secure ? "" : " (http)") + " in " + (System.currentTimeMillis() - startedAt) + " ms");
+                    logInfo("Connected through worker " + domain + (secure ? "" : " (http)") + " -> " + destIp + " (DC" + dcId + ")");
+                    return new WsConnection(socket, domain);
+                } catch (Exception e) {
+                    logError("Worker " + domain + " (tls=" + secure + ") failed: " + e.getMessage(), null);
+                    if (socket != null) {
+                        try {
+                            socket.close();
+                        } catch (IOException ignored) {
+                        }
+                    }
+                    // tg-ws-proxy v1.12.0: fall back to plain HTTP on TimeoutError before marking worker sick.
+                    if (m + 1 < modes.length && isDpiLikeFailure(e)) {
+                        continue;
+                    }
+                    final int status = (e instanceof WsHandshakeException) ? ((WsHandshakeException) e).statusCode : 0;
+                    PrimeCfWorkers.markSick(domain, status);
                     break;
                 }
+            }
+            if (++attempts >= 3) {
+                break;
             }
         }
         noteDcConnectOutcome(dcId, isMedia, true, true);
@@ -2934,12 +2968,12 @@ public class TgWsProxyService extends Service {
         final boolean isMedia;
         final String connectedDomain;
         final Socket client;
-        final SSLSocket tlsSocket;
+        final Socket tlsSocket;
         volatile long lastClientSend;
         volatile long lastServerFrame;
         volatile long stallReportedAt;
 
-        SessionActivity(int dcId, boolean isMedia, long now, String connectedDomain, Socket client, SSLSocket tlsSocket) {
+        SessionActivity(int dcId, boolean isMedia, long now, String connectedDomain, Socket client, Socket tlsSocket) {
             this.dcId = dcId;
             this.isMedia = isMedia;
             this.connectedDomain = connectedDomain;
@@ -3027,7 +3061,7 @@ public class TgWsProxyService extends Service {
     private static final long STALL_KILL_MS = 25_000L;
 
     private void bridgeConnections(Socket client, InputStream in, OutputStream out,
-                                   SSLSocket tlsSocket, InputStream wsIn, OutputStream wsOut,
+                                   Socket tlsSocket, InputStream wsIn, OutputStream wsOut,
                                    CryptoCtx ctx, MsgSplitter splitter, int dcId, boolean isMedia,
                                    String connectedDomain, long sid) {
         AtomicBoolean closed = new AtomicBoolean(false);
