@@ -1955,6 +1955,34 @@ public class AndroidUtilities {
         return isInternalUri(null, fd);
     }
 
+    /**
+     * RoundVideoSession stores its uploadable MP4 output in files/cache. It is an
+     * app-private path, but unlike arbitrary private files this specific output is
+     * intended to be sent as the user's message. Keep the exception limited to the
+     * session's final MP4 files; preview snapshots must remain private.
+     */
+    public static boolean isRoundVideoOutputFile(File file) {
+        if (file == null) {
+            return false;
+        }
+        try {
+            File roundVideoDirectory = new File(
+                    ApplicationLoader.getFilesDirFixed(),
+                    "cache"
+            ).getCanonicalFile();
+            File candidate = file.getCanonicalFile();
+            File parent = candidate.getParentFile();
+            String name = candidate.getName();
+            return parent != null
+                    && roundVideoDirectory.equals(parent)
+                    && name.startsWith("round_video_")
+                    && !name.startsWith("round_video_preview_")
+                    && name.endsWith(".mp4");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static boolean isInternalUri(Uri uri, int fd) {
         String pathString;
         if (uri != null) {

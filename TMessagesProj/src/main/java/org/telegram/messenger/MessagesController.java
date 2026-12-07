@@ -6398,7 +6398,9 @@ public class MessagesController extends BaseController implements NotificationCe
                                 getConnectionsManager().sendRequest(req2, (response1, error1) -> AndroidUtilities.runOnUIThread(() -> {
                                     if (response1 instanceof TLRPC.TL_theme) {
                                         Theme.setThemeUploadInfo(themeInfo, accent, (TLRPC.TL_theme) response1, currentAccount, false);
-                                        installTheme(themeInfo, accent, themeInfo == Theme.getCurrentNightTheme());
+                                        if (themeInfo == Theme.getActiveTheme()) {
+                                            installTheme(themeInfo, accent, themeInfo == Theme.getCurrentNightTheme());
+                                        }
                                         getNotificationCenter().postNotificationName(NotificationCenter.themeUploadedToServer, themeInfo, accent);
                                     } else {
                                         getNotificationCenter().postNotificationName(NotificationCenter.themeUploadError, themeInfo, accent);
@@ -9196,7 +9198,9 @@ public class MessagesController extends BaseController implements NotificationCe
             });
             getConnectionsManager().resumeNetworkMaybe();
         }
-        if (!unsave) {
+        // Saving a theme/accent is not the same as applying it. Installing it here made a
+        // background save (for example after editing a wallpaper) switch the active theme.
+        if (!unsave && themeInfo == Theme.getActiveTheme()) {
             installTheme(themeInfo, accent, night);
         }
     }

@@ -83,6 +83,10 @@ public class TgWsProxyService extends Service {
 
     private static final String PREF_PORT = "primegram_tgws_port";
     private static final String PREF_DOMAIN = "primegram_tgws_domain";
+    /** Whether the ongoing foreground-service notification is shown. On by default. */
+    private static final String PREF_NOTIFICATION = "primegram_tgws_notification";
+    /** Fallback channel for the mandatory startForeground() call when the notification is off. */
+    private static final String SILENT_CHANNEL_ID = "tg_ws_proxy_channel_silent";
 
     private static SharedPreferences settings() {
         return MessagesController.getGlobalMainSettings();
@@ -118,6 +122,23 @@ public class TgWsProxyService extends Service {
             // waiting out the thirty-second cooldown on a domain the user just rejected.
             currentBaseDomain = null;
             cachedBaseAddresses.clear();
+        }
+    }
+
+    /** Whether the ongoing proxy notification is shown. Enabled by default. */
+    public static boolean isNotificationEnabled() {
+        return settings().getBoolean(PREF_NOTIFICATION, true);
+    }
+
+    /**
+     * Applies the notification preference immediately when the service is alive, so the switch in
+     * settings does not require stopping and restarting the proxy.
+     */
+    public static void setNotificationEnabled(boolean enabled) {
+        settings().edit().putBoolean(PREF_NOTIFICATION, enabled).apply();
+        final TgWsProxyService service = instance;
+        if (service != null) {
+            service.applyNotificationPreference();
         }
     }
 
@@ -727,17 +748,61 @@ public class TgWsProxyService extends Service {
         });
     }
 
-    private void updateNotification() {
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
+    private Notification buildNotification(boolean visible) {
+        return new NotificationCompat.Builder(this, visible ? CHANNEL_ID : SILENT_CHANNEL_ID)
                 .setContentTitle("PrimeGram Proxy")
-                .setContentText("Прокси активен (порт " + activeProxyPort + ")")
+                .setContentText(visible ? "Прокси активен (порт " + activeProxyPort + ")" : null)
                 .setSmallIcon(android.R.drawable.ic_menu_compass)
+                // Foreground-service notifications must stay at PRIORITY_LOW or higher: below
+                // that the system adds its own "app is using a foreground service" line to the
+                // shade, which is the opposite of what hiding it is for.
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setSilent(!visible)
                 .setOngoing(true)
                 .build();
+    }
+
+    private void updateNotification() {
+        // When the user hides the ongoing notification, the bind-time refresh must not post it
+        // again: that would bring back exactly the entry the setting is meant to remove.
+        if (!isNotificationEnabled()) {
+            return;
+        }
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
-            nm.notify(NOTIFICATION_ID, notification);
+            nm.notify(NOTIFICATION_ID, buildNotification(true));
+        }
+    }
+
+    /** Re-applies the preference to the already running foreground service. */
+    private void applyNotificationPreference() {
+        createNotificationChannel();
+        final boolean visible = isNotificationEnabled();
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(visible));
+        } catch (Throwable e) {
+            logError("Failed to apply proxy notification preference", e);
+            return;
+        }
+        if (!visible) {
+            leaveForegroundForHiddenNotification();
+        }
+    }
+
+    /**
+     * A foreground-service notification cannot be removed by the app on modern Android: while the
+     * service is in the foreground the system keeps the entry in the shade or in the "Active apps"
+     * task manager. The only way to actually remove it is to leave the foreground state. The
+     * service keeps running as an ordinary started service, which is enough while the app is open;
+     * in the background Android may stop it, and that is the trade-off this setting describes.
+     */
+    private void leaveForegroundForHiddenNotification() {
+        try {
+            // The initial startForeground() call above is mandatory after startForegroundService();
+            // this then detaches and removes the notification the platform would otherwise pin.
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } catch (Throwable e) {
+            logError("Failed to remove proxy foreground notification", e);
         }
     }
 
@@ -824,15 +889,9 @@ public class TgWsProxyService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         createNotificationChannel();
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("PrimeGram Proxy")
-                .setContentText("Прокси активен (порт " + activeProxyPort + ")")
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setOngoing(true)
-                .build();
+        final boolean notificationVisible = isNotificationEnabled();
         try {
-            startForeground(NOTIFICATION_ID, notification);
+            startForeground(NOTIFICATION_ID, buildNotification(notificationVisible));
         } catch (Throwable e) {
             // Android 15 caps a dataSync foreground service at 6 hours per 24: once spent,
             // startForeground throws ForegroundServiceStartNotAllowedException, which from inside
@@ -842,6 +901,9 @@ public class TgWsProxyService extends Service {
             running.set(false);
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (!notificationVisible) {
+            leaveForegroundForHiddenNotification();
         }
 
         if (wakeLock == null) {
@@ -3203,11 +3265,27 @@ public class TgWsProxyService extends Service {
 
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm == null) {
+                return;
+            }
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID, "PrimeGram Proxy", NotificationManager.IMPORTANCE_LOW);
             channel.setDescription("Прокси-сервис для обхода блокировок");
-            NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm != null) nm.createNotificationChannel(channel);
+            nm.createNotificationChannel(channel);
+
+            // The setting turns the persistent entry off. startForeground() still needs a channel
+            // for the moment before the service leaves the foreground state, so that fallback is
+            // silent and badge-less. LOW is the minimum importance a foreground service may use
+            // without the system adding its own warning line to the shade.
+            NotificationChannel silent = new NotificationChannel(
+                    SILENT_CHANNEL_ID, "PrimeGram Proxy (без звука)", NotificationManager.IMPORTANCE_LOW);
+            silent.setDescription("Тихое уведомление, когда постоянное уведомление отключено");
+            silent.setShowBadge(false);
+            silent.setSound(null, null);
+            silent.enableVibration(false);
+            silent.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+            nm.createNotificationChannel(silent);
         }
     }
 

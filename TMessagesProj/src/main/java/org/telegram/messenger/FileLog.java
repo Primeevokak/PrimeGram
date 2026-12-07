@@ -321,9 +321,11 @@ public class FileLog {
             return;
         }
         if (initiing) {
-            if (BuildConfig.DEBUG_PRIVATE_VERSION) {
-                throw new IllegalStateException("double init call");
-            }
+            // Re-entrant call: init() -> AndroidUtilities.getLogsDir() initializes
+            // AndroidUtilities, whose static block logs through FileLog again. The outer
+            // init() is already creating the files, so let it finish instead of aborting
+            // startup with "double init call" (this used to crash when logs were enabled).
+            return;
         }
         initiing = true;
 

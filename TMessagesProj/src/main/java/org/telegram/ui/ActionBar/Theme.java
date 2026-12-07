@@ -252,11 +252,16 @@ public class Theme {
                 for (int a = 0, N = accents.size(); a < N; a++) {
                     ThemeAccent accent = accents.get(a);
                     File wallpaper = accent.getPathToWallpaper();
-                    if (wallpaper != null && wallpaper.length() > 0) {
-                        accents.remove(a);
-                        a--;
-                        N--;
-                        continue;
+                    if (wallpaper != null) {
+                        if (wallpaper.length() > 0) {
+                            accents.remove(a);
+                            a--;
+                            N--;
+                            continue;
+                        }
+                        // A zero-length file is a leftover from a failed encode. Delete it so
+                        // this accent is regenerated below instead of being treated as cached.
+                        wallpaper.delete();
                     }
                     if (slugs == null) {
                         slugs = new ArrayList<>();
@@ -426,6 +431,9 @@ public class Theme {
                         patternBitmap = loadScreenSizedBitmap(new FileInputStream(patternPath), 0);
                     }
                 }
+                if (patternBitmap == null) {
+                    return null;
+                }
 
                 if (background != null) {
                     Bitmap dst = Bitmap.createBitmap(patternBitmap.getWidth(), patternBitmap.getHeight(), Bitmap.Config.ARGB_8888);
@@ -440,12 +448,10 @@ public class Theme {
                     paint.setAlpha((int) (255 * Math.abs(accent.patternIntensity)));
                     canvas.drawBitmap(patternBitmap, 0, 0, paint);
 
-                    FileOutputStream stream = new FileOutputStream(toFile);
-                    dst.compress(Bitmap.CompressFormat.JPEG, 87, stream);
+                    writeBitmapToFile(toFile, dst, Bitmap.CompressFormat.JPEG, 87);
+                    dst.recycle();
                 } else {
-                    FileOutputStream stream = new FileOutputStream(toFile);
-                    patternBitmap.compress(Bitmap.CompressFormat.PNG, 87, stream);
-                    stream.close();
+                    writeBitmapToFile(toFile, patternBitmap, Bitmap.CompressFormat.PNG, 87);
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
@@ -1266,7 +1272,14 @@ public class Theme {
                 try {
                     File fromFile = new File(ApplicationLoader.getFilesDirFixed(), info.fileName);
                     File toFile = new File(ApplicationLoader.getFilesDirFixed(), fileName = parentTheme.generateWallpaperName(parentAccent, false));
-                    AndroidUtilities.copyFile(fromFile, toFile);
+                    boolean copied = AndroidUtilities.copyFile(fromFile, toFile);
+                    // A failed copy used to leave a zero-length file that was then treated as a
+                    // valid wallpaper. Drop it instead of binding the theme to an empty file.
+                    if (!copied || !toFile.isFile() || toFile.length() == 0) {
+                        toFile.delete();
+                        fileName = "";
+                        FileLog.e("Failed to copy wallpaper file " + info.fileName);
+                    }
                 } catch (Exception e) {
                     fileName = "";
                     FileLog.e(e);
@@ -1279,7 +1292,12 @@ public class Theme {
                     try {
                         File fromFile = new File(ApplicationLoader.getFilesDirFixed(), info.originalFileName);
                         File toFile = new File(ApplicationLoader.getFilesDirFixed(), originalFileName = parentTheme.generateWallpaperName(parentAccent, true));
-                        AndroidUtilities.copyFile(fromFile, toFile);
+                        boolean copied = AndroidUtilities.copyFile(fromFile, toFile);
+                        if (!copied || !toFile.isFile() || toFile.length() == 0) {
+                            toFile.delete();
+                            originalFileName = "";
+                            FileLog.e("Failed to copy original wallpaper file " + info.originalFileName);
+                        }
                     } catch (Exception e) {
                         originalFileName = "";
                         FileLog.e(e);
@@ -1312,11 +1330,40 @@ public class Theme {
         }
 
         private String getKey() {
+            // Bind the wallpaper to the stable theme key (remote<id> for server themes), not to
+            // the display name: a server title change used to orphan the stored wallpaper.
+            String themeKey = parentTheme != null ? parentTheme.getKey() : "";
+            if (parentAccent != null) {
+                return themeKey + "_" + parentAccent.id + "_owp";
+            } else {
+                return themeKey + "_owp";
+            }
+        }
+
+        private String getLegacyKey() {
+            if (parentTheme == null) {
+                return null;
+            }
             if (parentAccent != null) {
                 return parentTheme.name + "_" + parentAccent.id + "_owp";
             } else {
                 return parentTheme.name + "_owp";
             }
+        }
+
+        public boolean hasReadableFile() {
+            if (isDefault() || isTheme() || (isColor() && TextUtils.isEmpty(fileName) && TextUtils.isEmpty(originalFileName))) {
+                return true;
+            }
+            return isReadableWallpaperFile(fileName) || isReadableWallpaperFile(originalFileName);
+        }
+
+        private static boolean isReadableWallpaperFile(String name) {
+            if (TextUtils.isEmpty(name)) {
+                return false;
+            }
+            File file = new File(ApplicationLoader.getFilesDirFixed(), name);
+            return file.isFile() && file.length() > 0;
         }
 
         private void save() {
@@ -1344,11 +1391,27 @@ public class Theme {
         }
 
         private void delete() {
-            String key = getKey();
+            if (parentTheme == null) {
+                return;
+            }
             SharedPreferences themeConfig = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
-            themeConfig.edit().remove(key).apply();
-            new File(ApplicationLoader.getFilesDirFixed(), fileName).delete();
-            new File(ApplicationLoader.getFilesDirFixed(), originalFileName).delete();
+            SharedPreferences.Editor editor = themeConfig.edit();
+            editor.remove(getKey());
+            String legacyKey = getLegacyKey();
+            if (legacyKey != null && !legacyKey.equals(getKey())) {
+                // Otherwise a deleted wallpaper could be resurrected from the old name-based key.
+                editor.remove(legacyKey);
+            }
+            editor.apply();
+            if (parentAccent != null && parentAccent.overrideWallpaper == this) {
+                parentAccent.overrideWallpaper = null;
+            }
+            if (parentTheme.overrideWallpaper == this) {
+                parentTheme.overrideWallpaper = null;
+            }
+            // The file itself is not deleted here. If the new wallpaper failed to encode, the
+            // previous one must stay usable; unreferenced files are collected later.
+            scheduleWallpaperGc();
         }
     }
 
@@ -1483,22 +1546,60 @@ public class Theme {
             return null;
         }
 
+        private String wallpaperKey(ThemeAccent accent) {
+            // Stable key: remote themes are keyed by remote<id>, so renaming a theme does not
+            // lose its wallpaper anymore.
+            return accent == null ? getKey() + "_owp" : getKey() + "_" + accent.id + "_owp";
+        }
+
+        private String legacyWallpaperKey(ThemeAccent accent) {
+            return accent == null ? name + "_owp" : name + "_" + accent.id + "_owp";
+        }
+
         private void loadWallpapers(SharedPreferences sharedPreferences) {
+            // Theme-level wallpaper is the fallback for accents that have no per-accent one.
+            // Load it first so an accent-specific entry can still override it below.
+            loadOverrideWallpaper(sharedPreferences, null, wallpaperKey(null), legacyWallpaperKey(null));
             if (themeAccents != null && !themeAccents.isEmpty()) {
                 for (int a = 0, N = themeAccents.size(); a < N; a++) {
                     ThemeAccent accent = themeAccents.get(a);
-                    loadOverrideWallpaper(sharedPreferences, accent, name + "_" + accent.id + "_owp");
+                    loadOverrideWallpaper(sharedPreferences, accent, wallpaperKey(accent), legacyWallpaperKey(accent));
                 }
-            } else {
-                loadOverrideWallpaper(sharedPreferences, null, name + "_owp");
+                // The per-accent entry is the one saveWallpaper writes, so it wins over the
+                // theme-level fallback (same rule as setCurrentAccentId()).
+                ThemeAccent currentAccent = getAccent(false);
+                if (currentAccent != null && currentAccent.overrideWallpaper != null) {
+                    overrideWallpaper = currentAccent.overrideWallpaper;
+                }
             }
         }
 
-        private void loadOverrideWallpaper(SharedPreferences sharedPreferences, ThemeAccent accent, String key) {
+        public void ensureOverrideWallpaperLoaded() {
+            if (overrideWallpaper != null) {
+                return;
+            }
+            SharedPreferences prefs = ApplicationLoader.applicationContext
+                    .getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
+            if (!loadOverrideWallpaper(prefs, null, wallpaperKey(null), legacyWallpaperKey(null))) {
+                ThemeAccent accent = getAccent(false);
+                if (accent != null && loadOverrideWallpaper(prefs, accent, wallpaperKey(accent), legacyWallpaperKey(accent))) {
+                    if (accent.overrideWallpaper != null) {
+                        overrideWallpaper = accent.overrideWallpaper;
+                    }
+                }
+            }
+        }
+
+        private boolean loadOverrideWallpaper(SharedPreferences sharedPreferences, ThemeAccent accent, String key, String legacyKey) {
             try {
-                String json = sharedPreferences.getString(key,  null);
+                String json = sharedPreferences.getString(key, null);
+                boolean migrated = false;
+                if (TextUtils.isEmpty(json) && legacyKey != null && !legacyKey.equals(key)) {
+                    json = sharedPreferences.getString(legacyKey, null);
+                    migrated = !TextUtils.isEmpty(json);
+                }
                 if (TextUtils.isEmpty(json)) {
-                    return;
+                    return false;
                 }
                 JSONObject object = new JSONObject(json);
                 OverrideWallpaperInfo wallpaperInfo = new OverrideWallpaperInfo();
@@ -1515,20 +1616,35 @@ public class Theme {
                 wallpaperInfo.intensity = (float) object.getDouble("pIntensity");
                 wallpaperInfo.parentTheme = this;
                 wallpaperInfo.parentAccent = accent;
-                if (accent != null) {
-                    accent.overrideWallpaper = wallpaperInfo;
-                } else {
-                    overrideWallpaper = wallpaperInfo;
-                }
                 if (object.has("wallId")) {
                     long id = object.getLong("wallId");
                     if (id == 1000001) {
                         wallpaperInfo.slug = DEFAULT_BACKGROUND_SLUG;
                     }
                 }
+                if (!wallpaperInfo.hasReadableFile()) {
+                    // The stored file was deleted behind our back; keep prefs untouched but do not
+                    // pretend this wallpaper is applied - fall back to the theme wallpaper.
+                    FileLog.e("Skipping stored wallpaper without a readable file, key=" + key
+                            + ", file=" + wallpaperInfo.fileName
+                            + ", original=" + wallpaperInfo.originalFileName);
+                    return false;
+                }
+                if (accent != null) {
+                    accent.overrideWallpaper = wallpaperInfo;
+                } else {
+                    overrideWallpaper = wallpaperInfo;
+                }
+                if (migrated) {
+                    // Re-save under the stable key; the legacy key is kept so another theme with
+                    // the same old name can still migrate on a later launch.
+                    wallpaperInfo.save();
+                }
+                return true;
             } catch (Throwable e) {
                 FileLog.e(e);
             }
+            return false;
         }
 
         public void setOverrideWallpaper(OverrideWallpaperInfo info) {
@@ -1536,9 +1652,12 @@ public class Theme {
                 return;
             }
             ThemeAccent accent = getAccent(false);
-            if (overrideWallpaper != null) {
-                overrideWallpaper.delete();
+            if (info != null && !info.hasReadableFile()) {
+                // Never replace a working wallpaper with a record whose file is missing or empty.
+                FileLog.e("Refusing wallpaper with missing file: " + info.fileName + " / " + info.originalFileName);
+                return;
             }
+            OverrideWallpaperInfo previous = overrideWallpaper;
             if (info != null) {
                 info.parentAccent = accent;
                 info.parentTheme = this;
@@ -1547,6 +1666,10 @@ public class Theme {
             overrideWallpaper = info;
             if (accent != null) {
                 accent.overrideWallpaper = info;
+            }
+            if (previous != null) {
+                // Only unlinks prefs now; the file survives until the GC proves it is unused.
+                previous.delete();
             }
         }
 
@@ -1569,7 +1692,12 @@ public class Theme {
             currentAccentId = id;
             ThemeAccent accent = getAccent(false);
             if (accent != null) {
-                overrideWallpaper = accent.overrideWallpaper;
+                if (accent.overrideWallpaper != null) {
+                    overrideWallpaper = accent.overrideWallpaper;
+                } else if (overrideWallpaper != null && overrideWallpaper.parentAccent != null) {
+                    // Do not carry the previous accent's wallpaper; theme-level fallback stays.
+                    overrideWallpaper = null;
+                }
             }
         }
 
@@ -4419,7 +4547,7 @@ public class Theme {
                     }
                     info.loadWallpapers(themeConfig);
                     ThemeAccent accent = info.getAccent(false);
-                    if (accent != null) {
+                    if (accent != null && accent.overrideWallpaper != null) {
                         info.overrideWallpaper = accent.overrideWallpaper;
                     }
                 }
@@ -4495,6 +4623,7 @@ public class Theme {
             applyingTheme = currentNightTheme;
         }
         applyTheme(applyingTheme, false, false, switchToTheme == 2);
+        scheduleWallpaperGc();
         AndroidUtilities.runOnUIThread(Theme::checkAutoNightThemeConditions);
     }
 
@@ -6539,9 +6668,11 @@ public class Theme {
                 theme.currentAccentId = theme.prevAccentId;
                 ThemeAccent accent = theme.getAccent(false);
                 if (accent != null) {
-                    theme.overrideWallpaper = accent.overrideWallpaper;
-                } else {
-                    theme.overrideWallpaper = null;
+                    if (accent.overrideWallpaper != null) {
+                        theme.overrideWallpaper = accent.overrideWallpaper;
+                    } else if (theme.overrideWallpaper != null && theme.overrideWallpaper.parentAccent != null) {
+                        theme.overrideWallpaper = null;
+                    }
                 }
             }
             if (currentTheme == theme) {
@@ -6651,6 +6782,10 @@ public class Theme {
 
     public static ThemeInfo getActiveTheme() {
         return currentTheme;
+    }
+
+    public static ThemeInfo getCurrentDayTheme() {
+        return currentDayTheme;
     }
 
     private static long getAutoNightSwitchThemeDelay() {
@@ -7263,12 +7398,16 @@ public class Theme {
                     Object object = oldServerThemes.get(a);
                     if (object instanceof ThemeInfo) {
                         ThemeInfo info = (ThemeInfo) object;
+                        if (info.overrideWallpaper != null) {
+                            // A theme may be missing from a single getThemes response without being
+                            // deleted by the user. Keep it (and its wallpaper) until the user
+                            // explicitly removes it, otherwise a background sync wipes the wallpaper.
+                            FileLog.d("Keeping theme with custom wallpaper, missing from server list: " + info.name);
+                            continue;
+                        }
                         info.removeObservers();
                         otherThemes.remove(info);
                         themesDict.remove(info.name);
-                        if (info.overrideWallpaper != null) {
-                            info.overrideWallpaper.delete();
-                        }
                         themes.remove(info);
                         File file = new File(info.pathToFile);
                         file.delete();
@@ -9702,6 +9841,159 @@ public class Theme {
     }
 
 
+    private static final long WALLPAPER_GC_MIN_AGE = 24 * 60 * 60 * 1000L;
+    private static boolean wallpaperGcScheduled;
+
+    /**
+     * Releases wallpaper files that are no longer referenced by any theme, accent or stored
+     * override. Runs off the UI thread and only touches files older than a day, so a wallpaper
+     * that is being written or just applied can never be collected.
+     */
+    public static void scheduleWallpaperGc() {
+        AndroidUtilities.runOnUIThread(() -> {
+            if (wallpaperGcScheduled) {
+                return;
+            }
+            wallpaperGcScheduled = true;
+            final HashSet<String> referenced = new HashSet<>();
+            try {
+                SharedPreferences prefs = ApplicationLoader.applicationContext
+                        .getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
+                for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                    if (!entry.getKey().endsWith("_owp") || !(entry.getValue() instanceof String)) {
+                        continue;
+                    }
+                    try {
+                        JSONObject json = new JSONObject((String) entry.getValue());
+                        String wall = json.optString("wall");
+                        String owall = json.optString("owall");
+                        if (!TextUtils.isEmpty(wall)) {
+                            referenced.add(wall);
+                        }
+                        if (!TextUtils.isEmpty(owall)) {
+                            referenced.add(owall);
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                }
+                addWallpaperReferences(referenced, currentTheme != null ? currentTheme.overrideWallpaper : null);
+                addWallpaperReferences(referenced, currentDayTheme != null ? currentDayTheme.overrideWallpaper : null);
+                addWallpaperReferences(referenced, currentNightTheme != null ? currentNightTheme.overrideWallpaper : null);
+                if (themes != null) {
+                    for (int a = 0, N = themes.size(); a < N; a++) {
+                        ThemeInfo info = themes.get(a);
+                        addWallpaperReferences(referenced, info.overrideWallpaper);
+                        if (info.themeAccents != null) {
+                            for (int b = 0, M = info.themeAccents.size(); b < M; b++) {
+                                addWallpaperReferences(referenced, info.themeAccents.get(b).overrideWallpaper);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+            Utilities.globalQueue.postRunnable(() -> {
+                try {
+                    deleteUnreferencedWallpaperFiles(referenced);
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                } finally {
+                    wallpaperGcScheduled = false;
+                }
+            });
+        });
+    }
+
+    private static void addWallpaperReferences(HashSet<String> out, OverrideWallpaperInfo info) {
+        if (info == null) {
+            return;
+        }
+        if (!TextUtils.isEmpty(info.fileName)) {
+            out.add(info.fileName);
+        }
+        if (!TextUtils.isEmpty(info.originalFileName)) {
+            out.add(info.originalFileName);
+        }
+    }
+
+    private static void deleteUnreferencedWallpaperFiles(HashSet<String> referenced) {
+        File[] files = ApplicationLoader.getFilesDirFixed().listFiles();
+        if (files == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (File file : files) {
+            String name = file.getName();
+            boolean temp = name.endsWith(".tmp");
+            // Only files produced by generateWallpaperName()/writeBitmapToFile(); accent
+            // pattern caches (*_v5.jpg) and .wp theme wallpapers are never touched.
+            if (!temp && !(name.endsWith(".jpg") && name.contains("_wp"))) {
+                continue;
+            }
+            if (referenced.contains(name)) {
+                continue;
+            }
+            long age = now - file.lastModified();
+            if (age < (temp ? 60 * 60 * 1000L : WALLPAPER_GC_MIN_AGE)) {
+                continue;
+            }
+            if (file.delete()) {
+                FileLog.d("Removed unreferenced wallpaper file " + name);
+            }
+        }
+    }
+
+
+    /**
+     * Writes a bitmap to {@code file} only after the encode succeeded, through a sibling temp
+     * file. A failed encode leaves no zero-length wallpaper behind to be mistaken for a valid
+     * cache entry later.
+     */
+    public static boolean writeBitmapToFile(File file, Bitmap bitmap, Bitmap.CompressFormat format, int quality) {
+        if (file == null || bitmap == null) {
+            return false;
+        }
+        final File parent = file.getParentFile();
+        if (parent != null && !parent.isDirectory()) {
+            parent.mkdirs();
+        }
+        Bitmap source = bitmap;
+        final Bitmap.Config config = bitmap.getConfig();
+        if (config == Bitmap.Config.HARDWARE || (format == Bitmap.CompressFormat.JPEG && config == Bitmap.Config.ALPHA_8)) {
+            // Hardware bitmaps and alpha-only bitmaps cannot be encoded as JPEG directly.
+            Bitmap converted = bitmap.copy(Bitmap.Config.ARGB_8888, false);
+            if (converted == null) {
+                return false;
+            }
+            source = converted;
+        }
+        final File temp = new File(parent, file.getName() + ".tmp");
+        boolean encoded = false;
+        try (FileOutputStream stream = new FileOutputStream(temp)) {
+            encoded = source.compress(format, quality, stream);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+        if (source != bitmap) {
+            source.recycle();
+        }
+        if (!encoded || temp.length() == 0) {
+            temp.delete();
+            file.delete();
+            return false;
+        }
+        if (!temp.renameTo(file)) {
+            file.delete();
+            if (!temp.renameTo(file)) {
+                temp.delete();
+                file.delete();
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static BackgroundDrawableSettings createBackgroundDrawable(
             ThemeInfo currentTheme,
             SparseIntArray currentColors,
@@ -9710,6 +10002,7 @@ public class Theme {
             boolean local
     ) {
         boolean defaultTheme = currentTheme.firstAccentIsDefault && currentTheme.currentAccentId == DEFALT_THEME_ACCENT_ID;
+        currentTheme.ensureOverrideWallpaperLoaded();
         ThemeAccent accent = currentTheme.getAccent(false);
         File wallpaperFile = accent != null ? accent.getPathToWallpaper() : null;
         boolean wallpaperMotion = accent != null && accent.patternMotion;
@@ -9738,8 +10031,21 @@ public class Theme {
             TLRPC.Document wallpaperDocument,
             boolean local
     ) {
+        if (wallpaperFile != null && wallpaperFile.length() == 0) {
+            // Do not treat an empty leftover as a cached pattern; PatternsLoader will rebuild it.
+            wallpaperFile.delete();
+            wallpaperFile = null;
+        }
         BackgroundDrawableSettings settings = new BackgroundDrawableSettings();
-        boolean overrideTheme = (!hasPreviousTheme || isApplyingAccent) && overrideWallpaper != null;
+        if (overrideWallpaper == null) {
+            // The theme lifecycle does not always reach loadWallpapers (for example when a
+            // remote theme is restored from cache); read the stored wallpaper on demand.
+            currentTheme.ensureOverrideWallpaperLoaded();
+            overrideWallpaper = currentTheme.overrideWallpaper;
+        }
+        // A wallpaper chosen by the user must win over the theme accent pattern even when the
+        // theme is being re-applied (hasPreviousTheme) after a day/night switch.
+        boolean overrideTheme = overrideWallpaper != null;
         if (overrideWallpaper != null) {
             settings.isWallpaperMotion = overrideWallpaper.isMotion;
             settings.isPatternWallpaper = overrideWallpaper.color != 0 && !overrideWallpaper.isDefault() && !overrideWallpaper.isColor();
@@ -9808,16 +10114,10 @@ public class Theme {
                             patternBitmap = SvgHelper.getBitmap(R.raw.default_pattern, w, h, Color.WHITE, 1f, SvgHelper.ScaleMode.ByWidth);
                         }
                         if (patternBitmap != null) {
-                            FileOutputStream stream = null;
-                            try {
-                                stream = new FileOutputStream(wallpaperFile);
-                                Bitmap bitmap = patternBitmap.copy(Bitmap.Config.ARGB_8888, true);
-                                bitmap.compress(Bitmap.CompressFormat.PNG, 90, stream);
+                            Bitmap bitmap = patternBitmap.copy(Bitmap.Config.ARGB_8888, true);
+                            if (bitmap != null) {
+                                writeBitmapToFile(wallpaperFile, bitmap, Bitmap.CompressFormat.PNG, 90);
                                 bitmap.recycle();
-                                stream.close();
-                            } catch (Exception e) {
-                                FileLog.e(e);
-                                e.printStackTrace();
                             }
                         }
                     }
@@ -10056,7 +10356,7 @@ public class Theme {
                 ThemeAccent accent = currentTheme.getAccent(false);
                 if (accent != null && !TextUtils.isEmpty(accent.patternSlug) && previousTheme == null) {
                     File wallpaperFile = accent.getPathToWallpaper();
-                    if (wallpaperFile != null && wallpaperFile.exists()) {
+                    if (wallpaperFile != null && wallpaperFile.length() > 0) {
                         file = wallpaperFile;
                     }
                 }
