@@ -7254,7 +7254,16 @@ public class MessagesController extends BaseController implements NotificationCe
 
         });
 
-        if (!TextUtils.isEmpty(slug)) {
+        // The theme's own pattern is pushed to the account when it is installed, and the server
+        // then treats it as the account wallpaper. Re-applying a theme used to overwrite a
+        // wallpaper the user had chosen (visually it fell back to the theme background when the
+        // picture could not be found). Installing the theme wallpaper only makes sense when the
+        // user has no wallpaper of their own for the theme being applied.
+        Theme.OverrideWallpaperInfo activeWallpaper = Theme.getActiveTheme() != null ? Theme.getActiveTheme().overrideWallpaper : null;
+        boolean keepUserWallpaper = activeWallpaper != null && activeWallpaper.hasReadableFile();
+        if (keepUserWallpaper) {
+            FileLog.d("Skipping theme wallpaper install, user wallpaper is set for " + themeInfo.getKey());
+        } else if (!TextUtils.isEmpty(slug)) {
             TL_account.installWallPaper req2 = new TL_account.installWallPaper();
             TLRPC.TL_inputWallPaperSlug inputWallPaperSlug = new TLRPC.TL_inputWallPaperSlug();
             inputWallPaperSlug.slug = slug;
