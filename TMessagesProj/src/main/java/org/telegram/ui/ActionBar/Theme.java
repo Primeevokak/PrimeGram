@@ -156,6 +156,14 @@ public class Theme {
     public static final String THEME_BACKGROUND_SLUG = "t";
     public static final String COLOR_BACKGROUND_SLUG = "c";
 
+    /**
+     * A picture chosen by the user, stored independently of any theme. Wallpapers used to be bound
+     * only to the theme that was active when they were set, so a theme switch (or a theme whose own
+     * wallpaper was applied) replaced the picture with the theme's background. Every theme without
+     * a wallpaper of its own now falls back to this one instead.
+     */
+    private static final String GLOBAL_WALLPAPER_KEY = "global_owp";
+
     public static final int MSG_OUT_COLOR_BLACK = 0xff212121;
     public static final int MSG_OUT_COLOR_WHITE = 0xffffffff;
     public static final int default_shadow_color = ColorUtils.setAlphaComponent(Color.BLACK, 27);
@@ -1007,6 +1015,11 @@ public class Theme {
             return THEME_BACKGROUND_SLUG.equals(slug);
         }
 
+        /** A photo of the user's own, as opposed to a colour, the default or a theme wallpaper. */
+        private boolean isUserPicture() {
+            return color == 0 && TextUtils.isEmpty(slug) && hasReadableFile();
+        }
+
         public void saveOverrideWallpaper() {
             if (parentTheme == null || parentAccent == null && parentTheme.overrideWallpaper != this || parentAccent != null && parentAccent.overrideWallpaper != this) {
                 return;
@@ -1053,25 +1066,50 @@ public class Theme {
             return file.isFile() && file.length() > 0;
         }
 
+        private JSONObject toJsonObject() throws Exception {
+            JSONObject jsonObject = new JSONObject();
+            jsonObject.put("wall", fileName);
+            jsonObject.put("owall", originalFileName);
+            jsonObject.put("pColor", color);
+            jsonObject.put("pGrColor", gradientColor1);
+            jsonObject.put("pGrColor2", gradientColor2);
+            jsonObject.put("pGrColor3", gradientColor3);
+            jsonObject.put("pGrAngle", rotation);
+            jsonObject.put("wallSlug", slug != null ? slug : "");
+            jsonObject.put("wBlur", isBlurred);
+            jsonObject.put("wMotion", isMotion);
+            jsonObject.put("pIntensity", intensity);
+            return jsonObject;
+        }
+
         private void save() {
             try {
                 String key = getKey();
                 SharedPreferences themeConfig = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
                 SharedPreferences.Editor editor = themeConfig.edit();
-                JSONObject jsonObject = new JSONObject();
-                jsonObject.put("wall", fileName);
-                jsonObject.put("owall", originalFileName);
-                jsonObject.put("pColor", color);
-                jsonObject.put("pGrColor", gradientColor1);
-                jsonObject.put("pGrColor2", gradientColor2);
-                jsonObject.put("pGrColor3", gradientColor3);
-                jsonObject.put("pGrAngle", rotation);
-                jsonObject.put("wallSlug", slug != null ? slug : "");
-                jsonObject.put("wBlur", isBlurred);
-                jsonObject.put("wMotion", isMotion);
-                jsonObject.put("pIntensity", intensity);
-                editor.putString(key, jsonObject.toString());
+                String json = toJsonObject().toString();
+                editor.putString(key, json);
+                if (isUserPicture()) {
+                    // The same picture, reachable from any theme: a theme switch must not bring
+                    // the theme's own wallpaper back over it.
+                    editor.putString(GLOBAL_WALLPAPER_KEY, json);
+                }
                 editor.apply();
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+
+        /** Keeps a picture that was stored before the global slot existed reachable from any theme. */
+        private void saveGlobalIfMissing() {
+            try {
+                if (!isUserPicture()) {
+                    return;
+                }
+                SharedPreferences themeConfig = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
+                if (TextUtils.isEmpty(themeConfig.getString(GLOBAL_WALLPAPER_KEY, null))) {
+                    themeConfig.edit().putString(GLOBAL_WALLPAPER_KEY, toJsonObject().toString()).apply();
+                }
             } catch (Throwable e) {
                 FileLog.e(e);
             }
@@ -1276,17 +1314,28 @@ public class Theme {
 
         public void ensureOverrideWallpaperLoaded() {
             if (overrideWallpaper != null) {
+                overrideWallpaper.saveGlobalIfMissing();
                 return;
             }
             SharedPreferences prefs = ApplicationLoader.applicationContext
                     .getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
-            if (!loadOverrideWallpaper(prefs, null, wallpaperKey(null), legacyWallpaperKey(null))) {
+            boolean loaded = loadOverrideWallpaper(prefs, null, wallpaperKey(null), legacyWallpaperKey(null));
+            if (!loaded) {
                 ThemeAccent accent = getAccent(false);
                 if (accent != null && loadOverrideWallpaper(prefs, accent, wallpaperKey(accent), legacyWallpaperKey(accent))) {
                     if (accent.overrideWallpaper != null) {
                         overrideWallpaper = accent.overrideWallpaper;
                     }
+                    loaded = true;
                 }
+            }
+            if (!loaded) {
+                // This theme has no wallpaper of its own: keep the user's picture instead of
+                // letting the theme's background take over.
+                loadOverrideWallpaper(prefs, null, GLOBAL_WALLPAPER_KEY, null);
+            }
+            if (overrideWallpaper != null) {
+                overrideWallpaper.saveGlobalIfMissing();
             }
         }
 
@@ -9620,6 +9669,9 @@ public class Theme {
             // remote theme is restored from cache); read the stored wallpaper on demand.
             currentTheme.ensureOverrideWallpaperLoaded();
             overrideWallpaper = currentTheme.overrideWallpaper;
+        }
+        if (overrideWallpaper != null) {
+            overrideWallpaper.saveGlobalIfMissing();
         }
         // A wallpaper chosen by the user must win over the theme accent pattern even when the
         // theme is being re-applied (hasPreviousTheme) after a day/night switch.

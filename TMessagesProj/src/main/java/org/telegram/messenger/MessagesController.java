@@ -7259,6 +7259,9 @@ public class MessagesController extends BaseController implements NotificationCe
         // wallpaper the user had chosen (visually it fell back to the theme background when the
         // picture could not be found). Installing the theme wallpaper only makes sense when the
         // user has no wallpaper of their own for the theme being applied.
+        if (Theme.getActiveTheme() != null) {
+            Theme.getActiveTheme().ensureOverrideWallpaperLoaded();
+        }
         Theme.OverrideWallpaperInfo activeWallpaper = Theme.getActiveTheme() != null ? Theme.getActiveTheme().overrideWallpaper : null;
         boolean keepUserWallpaper = activeWallpaper != null && activeWallpaper.hasReadableFile();
         if (keepUserWallpaper) {
