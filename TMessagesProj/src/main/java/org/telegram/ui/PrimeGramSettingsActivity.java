@@ -120,6 +120,7 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
     private static final int ID_PERF_MONITOR = 150;
     private static final int ID_PERF_MONITOR_LOG = 151;
     private static final int ID_TGWS_BACKGROUND = 152;
+    private static final int ID_TGWS_NOTIFICATION = 191;
     private static final int ID_CRASH_LOG_ENABLED = 153;
     private static final int ID_CRASH_LOG = 154;
     private static final int ID_PERF_SKIP_COUNT_REBIND = 155;
@@ -308,6 +309,9 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
         steps.add(org.telegram.messenger.PrimeGuide.step(SECTION_CONNECTION, ID_TGWS_BACKGROUND,
                 "Работа TgWs в фоне",
                 "Останавливает локальный сервер вскоре после того, как вы свернули приложение, и снова поднимает его при возврате — экономит батарею на слабых устройствах. Уведомления это не ломает: они приходят через отдельный канал (Firebase), а не через сам туннель, так что новые сообщения продолжат приходить как обычно, даже пока сервер остановлен."));
+        steps.add(org.telegram.messenger.PrimeGuide.step(SECTION_CONNECTION, ID_TGWS_NOTIFICATION,
+                "Уведомление о работе TgWs",
+                "Постоянное уведомление — это условие Android для foreground-сервиса: пока оно показано, система реже останавливает прокси в фоне. Если уведомление выключить, оно исчезнет из шторки, но сервис потеряет foreground-статус, и в фоне система может его остановить. Пока приложение открыто, прокси работает в обоих случаях."));
         steps.add(org.telegram.messenger.PrimeGuide.step(SECTION_CONNECTION, ID_BATTERY_OPTIMIZATION,
                 "Отключить оптимизацию батареи",
                 "На некоторых прошивках — MIUI, OneUI и похожих — система очень агрессивно убивает фоновые процессы приложений, из-за чего локальный прокси то и дело отключается, а уведомления запаздывают. Разрешение «Без ограничений» для батареи именно эту проблему и решает; на чистом Android эффект обычно менее заметен."));
@@ -1792,6 +1796,11 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
             endCard(items);
             items.add(UItem.asShadow("Останавливает локальный сервер вскоре после сворачивания приложения и запускает заново при открытии — экономит батарею на слабых устройствах. Push-уведомления продолжают приходить как обычно: они идут через Google (FCM), а не через этот сервер."));
 
+            row(check(ID_TGWS_NOTIFICATION, IconBackgroundColors.GREEN, R.drawable.msg_notifications,
+                    "Показывать уведомление", org.telegram.messenger.TgWsProxyService.isNotificationEnabled()));
+            endCard(items);
+            items.add(UItem.asShadow("Постоянное уведомление нужно Android, чтобы держать прокси в фоне. Если выключить, оно убирается, но сервис перестаёт быть foreground — система может останавливать его в фоне. Для стабильной работы в фоне оставьте уведомление включённым."));
+
             boolean batteryOptOk = AndroidUtilities.isIgnoringBatteryOptimizations();
             row(button(ID_BATTERY_OPTIMIZATION, IconBackgroundColors.ORANGE, R.drawable.msg_speed,
                     "Отключить оптимизацию батареи",
@@ -2617,6 +2626,10 @@ public class PrimeGramSettingsActivity extends UniversalFragment {
         } else if (item.id == ID_TGWS_BACKGROUND) {
             org.telegram.messenger.PrimeBackgroundProxy.setBackgroundWorkDisabled(
                     !org.telegram.messenger.PrimeBackgroundProxy.isBackgroundWorkDisabled());
+            listView.adapter.update(true);
+        } else if (item.id == ID_TGWS_NOTIFICATION) {
+            org.telegram.messenger.TgWsProxyService.setNotificationEnabled(
+                    !org.telegram.messenger.TgWsProxyService.isNotificationEnabled());
             listView.adapter.update(true);
         } else if (item.id == ID_VPN_GUARD) {
             final boolean enabled = !org.telegram.messenger.PrimeVpnGuard.isEnabled();

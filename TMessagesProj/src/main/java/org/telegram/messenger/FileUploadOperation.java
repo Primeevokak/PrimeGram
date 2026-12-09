@@ -312,7 +312,7 @@ public class FileUploadOperation {
                 } catch (Throwable e) {
                     FileLog.e(e);
                 }
-                if (isInternalFile) {
+                if (isInternalFile && !AndroidUtilities.isRoundVideoOutputFile(cacheFile)) {
                     throw new Exception("trying to upload internal file");
                 }
                 if (estimatedSize != 0) {

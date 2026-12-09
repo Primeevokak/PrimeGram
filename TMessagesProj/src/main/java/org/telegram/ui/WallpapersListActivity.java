@@ -1319,8 +1319,26 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 wallPapers.add(0, addedColorWallpaper);
             } else {
                 if (themeInfo.overrideWallpaper != null && !allWallPapersDict.containsKey(selectedBackgroundSlug)) {
-                    addedFileWallpaper = new FileWallpaper(selectedBackgroundSlug, WallpaperFiles.userPicture(themeInfo.overrideWallpaper.fileName), WallpaperFiles.userPicture(themeInfo.overrideWallpaper.originalFileName));
-                    wallPapers.add(themeWallpaper != null ? 1 : 0, addedFileWallpaper);
+                    File regularFile = TextUtils.isEmpty(themeInfo.overrideWallpaper.fileName)
+                            ? null
+                            : WallpaperFiles.userPicture(themeInfo.overrideWallpaper.fileName);
+                    File originalFile = TextUtils.isEmpty(themeInfo.overrideWallpaper.originalFileName)
+                            ? null
+                            : WallpaperFiles.userPicture(themeInfo.overrideWallpaper.originalFileName);
+                    File displayFile = originalFile != null && originalFile.isFile()
+                            ? originalFile
+                            : regularFile != null && regularFile.isFile()
+                                    ? regularFile
+                                    : null;
+                    if (displayFile != null) {
+                        File applyFile = regularFile != null && regularFile.isFile()
+                                ? regularFile
+                                : displayFile;
+                        addedFileWallpaper = new FileWallpaper(selectedBackgroundSlug, applyFile, displayFile);
+                        wallPapers.add(themeWallpaper != null ? 1 : 0, addedFileWallpaper);
+                    } else {
+                        FileLog.e("Skipping theme wallpaper with missing files, slug=" + selectedBackgroundSlug);
+                    }
                 }
             }
         } else if (object == null && selectedColor != 0 && Theme.COLOR_BACKGROUND_SLUG.equals(selectedBackgroundSlug)) {

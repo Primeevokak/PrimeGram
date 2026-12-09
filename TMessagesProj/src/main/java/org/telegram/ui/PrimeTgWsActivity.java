@@ -41,6 +41,7 @@ public class PrimeTgWsActivity extends UniversalFragment {
     private static final int ID_WORKERS_ENABLED = 5;
     private static final int ID_WORKER_ADD = 6;
     private static final int ID_WORKER_HELP = 7;
+    private static final int ID_NOTIFICATION = 8;
     private static final int ID_DOMAIN_AUTO = 100;
     private static final int ID_DOMAIN_BASE = 200;
     private static final int ID_WORKER_BASE = 300;
@@ -95,6 +96,9 @@ public class PrimeTgWsActivity extends UniversalFragment {
         items.add(UItem.asCheck(ID_ENABLED, "Включить сервер").setChecked(enabled));
         items.add(UItem.asButton(ID_PORT, "Порт", String.valueOf(TgWsProxyService.configuredPort())));
         items.add(UItem.asShadow("Локальный SOCKS5-сервер, через который приложение ходит в сеть. Порт занят другой программой — сервер сам возьмёт следующий свободный."));
+        items.add(UItem.asCheck(ID_NOTIFICATION, "Показывать уведомление")
+                .setChecked(TgWsProxyService.isNotificationEnabled()));
+        items.add(UItem.asShadow("Постоянное уведомление нужно Android, чтобы держать прокси в фоне. Если выключить, уведомление убирается, но сервис перестаёт быть foreground — система может остановить его в фоне. Для стабильной работы в фоне оставьте уведомление включённым."));
 
         items.add(UItem.asHeader("Домен подключения"));
         items.add(domainRow(ID_DOMAIN_AUTO, context, null));
@@ -159,6 +163,9 @@ public class PrimeTgWsActivity extends UniversalFragment {
             } else {
                 TgWsProxyService.stopService(getParentActivity());
             }
+            listView.adapter.update(true);
+        } else if (item.id == ID_NOTIFICATION) {
+            TgWsProxyService.setNotificationEnabled(!TgWsProxyService.isNotificationEnabled());
             listView.adapter.update(true);
         } else if (item.id == ID_PORT) {
             showPortDialog();

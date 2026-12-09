@@ -865,7 +865,9 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                     }
                     saveAccentWallpaper();
                     NotificationCenter.getGlobalInstance().removeObserver(ThemePreviewActivity.this, NotificationCenter.wallpapersDidLoad);
-                    Theme.saveThemeAccents(applyingTheme, true, false, false, true);
+                    // Only persist the accent locally. Uploading it here used to create/install
+                    // the theme on the server, which switched the active theme after a wallpaper edit.
+                    Theme.saveThemeAccents(applyingTheme, true, false, false, false);
                     Theme.applyPreviousTheme();
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme, applyingTheme, nightTheme, null, -1);
                     finishFragment();
@@ -2491,24 +2493,12 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
         File toFile = WallpaperFiles.userPicture(originalFileName);
         if (currentWallpaper instanceof TLRPC.TL_wallPaper) {
             if (originalBitmap != null) {
-                try {
-                    WallpaperFiles.saveBitmap(originalBitmap, Bitmap.CompressFormat.JPEG, 87, toFile);
-                    done = true;
-                } catch (Exception e) {
-                    done = false;
-                    FileLog.e(e);
-                }
+                done = WallpaperFiles.saveBitmap(originalBitmap, Bitmap.CompressFormat.JPEG, 87, toFile);
             } else {
                 ImageReceiver imageReceiver = backgroundImage.getImageReceiver();
                 if (imageReceiver.hasNotThumb() || imageReceiver.hasStaticThumb()) {
                     Bitmap bitmap = imageReceiver.getBitmap();
-                    try {
-                        WallpaperFiles.saveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 87, toFile);
-                        done = true;
-                    } catch (Exception e) {
-                        done = false;
-                        FileLog.e(e);
-                    }
+                    done = bitmap != null && WallpaperFiles.saveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 87, toFile);
                 } else {
                     done = false;
                 }
@@ -2550,14 +2540,19 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                         canvas.drawBitmap(currentWallpaperBitmap, 0, 0, null);
 
                         wallpaper.path = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), Utilities.random.nextInt() + ".jpg");
-                        WallpaperFiles.saveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 87, wallpaper.path);
+                        done = WallpaperFiles.saveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 87, wallpaper.path);
                         bitmap.recycle();
 
                         fromFile = wallpaper.path;
                     } else {
-                        fromFile = wallpaper.originalPath != null ? wallpaper.originalPath : wallpaper.path;
+                        fromFile = wallpaper.originalPath != null && wallpaper.originalPath.isFile()
+                                ? wallpaper.originalPath
+                                : wallpaper.path;
                     }
-                    if (sameFile = fromFile.equals(toFile)) {
+                    if (fromFile == null || !fromFile.isFile()) {
+                        done = false;
+                        FileLog.e("Cannot apply wallpaper: source image is missing");
+                    } else if (sameFile = fromFile.equals(toFile)) {
                         done = true;
                     } else {
                         done = WallpaperFiles.copy(fromFile, toFile);
@@ -2588,8 +2583,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
         if (isBlurred) {
             try {
                 File blurredFile = WallpaperFiles.userPicture(fileName);
-                WallpaperFiles.saveBitmap(blurredBitmap, Bitmap.CompressFormat.JPEG, 87, blurredFile);
-                done = true;
+                done = WallpaperFiles.saveBitmap(blurredBitmap, Bitmap.CompressFormat.JPEG, 87, blurredFile);
             } catch (Throwable e) {
                 FileLog.e(e);
                 done = false;
@@ -2643,8 +2637,10 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
         }
 
         Theme.OverrideWallpaperInfo wallpaperInfo = new Theme.OverrideWallpaperInfo();
-        wallpaperInfo.fileName = fileName;
-        wallpaperInfo.originalFileName = originalFileName;
+        // Only remember file names that really exist. Colour/pattern backgrounds never write a
+        // picture, and a phantom name later looked like a real wallpaper in the stored record.
+        wallpaperInfo.fileName = Theme.OverrideWallpaperInfo.isReadableWallpaperFile(fileName) ? fileName : "";
+        wallpaperInfo.originalFileName = Theme.OverrideWallpaperInfo.isReadableWallpaperFile(originalFileName) ? originalFileName : "";
         wallpaperInfo.slug = slug;
         wallpaperInfo.isBlurred = isBlurred;
         wallpaperInfo.isMotion = isMotion;
@@ -2685,6 +2681,17 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
             }
         }
         wallpaperInfo.forBoth = forBoth;
+        if (!done) {
+            FileLog.e("Wallpaper was not applied because its source image is unavailable");
+            if (getParentActivity() != null) {
+                android.widget.Toast.makeText(
+                        getParentActivity(),
+                        "Файл обоев отсутствует. Выберите изображение заново.",
+                        android.widget.Toast.LENGTH_LONG
+                ).show();
+            }
+            return;
+        }
         MessagesController.getInstance(currentAccount).saveWallpaperToServer(path, wallpaperInfo, slug != null && dialogId == 0, 0);
 
         boolean needFinishFragment = true;
@@ -2745,7 +2752,25 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                 if (Theme.THEME_BACKGROUND_SLUG.equals(wallpaperInfo.slug)) {
                     wallpaperInfo = null;
                 }
-                Theme.getActiveTheme().setOverrideWallpaper(wallpaperInfo);
+                Theme.ThemeInfo activeTheme = Theme.getActiveTheme();
+                activeTheme.setOverrideWallpaper(wallpaperInfo);
+                // A global wallpaper is stored per theme. Mirror it only inside the actual
+                // day/night pair; copying it from an unrelated theme created an extra file and
+                // unlinked the pair's previous wallpaper for no reason.
+                Theme.ThemeInfo otherTheme = null;
+                if (activeTheme == Theme.getCurrentDayTheme()) {
+                    otherTheme = Theme.getCurrentNightTheme();
+                } else if (activeTheme == Theme.getCurrentNightTheme()) {
+                    otherTheme = Theme.getCurrentDayTheme();
+                }
+                if (otherTheme != null && otherTheme != activeTheme
+                        && wallpaperInfo != null && wallpaperInfo.hasReadableFile()) {
+                    Theme.OverrideWallpaperInfo copy =
+                            new Theme.OverrideWallpaperInfo(wallpaperInfo, otherTheme, null);
+                    if (copy.hasReadableFile()) {
+                        otherTheme.setOverrideWallpaper(copy);
+                    }
+                }
                 Theme.reloadWallpaper(true);
                 if (!sameFile) {
                     ImageLoader.getInstance().removeImage(ImageLoader.getHttpFileName(toFile.getAbsolutePath()) + "@100_100");
@@ -4474,14 +4499,18 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                     backgroundImage.setImageBitmap(currentWallpaperBitmap);
                 } else {
                     WallpapersListActivity.FileWallpaper wallPaper = (WallpapersListActivity.FileWallpaper) currentWallpaper;
-                    if (wallPaper.originalPath != null) {
-                        backgroundImage.setImage(wallPaper.originalPath.getAbsolutePath(), imageFilter, null);
-                    } else if (wallPaper.path != null) {
-                        backgroundImage.setImage(wallPaper.path.getAbsolutePath(), imageFilter, null);
+                    File source = wallPaper.originalPath != null && wallPaper.originalPath.isFile()
+                            ? wallPaper.originalPath
+                            : wallPaper.path;
+                    if (source != null && source.isFile()) {
+                        backgroundImage.setImage(source.getAbsolutePath(), imageFilter, null);
                     } else if (Theme.THEME_BACKGROUND_SLUG.equals(wallPaper.slug)) {
                         backgroundImage.setImageDrawable(Theme.getThemedWallpaper(false, backgroundImage));
                     } else if (wallPaper.resId != 0) {
                         backgroundImage.setImageResource(wallPaper.resId);
+                    } else {
+                        backgroundImage.setImageDrawable(null);
+                        FileLog.e("Wallpaper preview unavailable: source image is missing");
                     }
                 }
             } else if (currentWallpaper instanceof MediaController.SearchImage) {

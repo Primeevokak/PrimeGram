@@ -4293,7 +4293,9 @@ public class MessagesController extends BaseController implements NotificationCe
                                 getConnectionsManager().sendRequest(req2, (response1, error1) -> AndroidUtilities.runOnUIThread(() -> {
                                     if (response1 instanceof TLRPC.TL_theme) {
                                         Theme.setThemeUploadInfo(themeInfo, accent, (TLRPC.TL_theme) response1, currentAccount, false);
-                                        installTheme(themeInfo, accent, themeInfo == Theme.getCurrentNightTheme());
+                                        if (themeInfo == Theme.getActiveTheme()) {
+                                            installTheme(themeInfo, accent, themeInfo == Theme.getCurrentNightTheme());
+                                        }
                                         getNotificationCenter().postNotificationName(NotificationCenter.themeUploadedToServer, themeInfo, accent);
                                     } else {
                                         getNotificationCenter().postNotificationName(NotificationCenter.themeUploadError, themeInfo, accent);
@@ -7225,7 +7227,9 @@ public class MessagesController extends BaseController implements NotificationCe
             });
             getConnectionsManager().resumeNetworkMaybe();
         }
-        if (!unsave) {
+        // Saving a theme/accent is not the same as applying it. Installing it here made a
+        // background save (for example after editing a wallpaper) switch the active theme.
+        if (!unsave && themeInfo == Theme.getActiveTheme()) {
             installTheme(themeInfo, accent, night);
         }
     }
@@ -7250,7 +7254,19 @@ public class MessagesController extends BaseController implements NotificationCe
 
         });
 
-        if (!TextUtils.isEmpty(slug)) {
+        // The theme's own pattern is pushed to the account when it is installed, and the server
+        // then treats it as the account wallpaper. Re-applying a theme used to overwrite a
+        // wallpaper the user had chosen (visually it fell back to the theme background when the
+        // picture could not be found). Installing the theme wallpaper only makes sense when the
+        // user has no wallpaper of their own for the theme being applied.
+        if (Theme.getActiveTheme() != null) {
+            Theme.getActiveTheme().ensureOverrideWallpaperLoaded();
+        }
+        Theme.OverrideWallpaperInfo activeWallpaper = Theme.getActiveTheme() != null ? Theme.getActiveTheme().overrideWallpaper : null;
+        boolean keepUserWallpaper = activeWallpaper != null && activeWallpaper.hasReadableFile();
+        if (keepUserWallpaper) {
+            FileLog.d("Skipping theme wallpaper install, user wallpaper is set for " + themeInfo.getKey());
+        } else if (!TextUtils.isEmpty(slug)) {
             TL_account.installWallPaper req2 = new TL_account.installWallPaper();
             TLRPC.TL_inputWallPaperSlug inputWallPaperSlug = new TLRPC.TL_inputWallPaperSlug();
             inputWallPaperSlug.slug = slug;

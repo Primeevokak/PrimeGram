@@ -6873,9 +6873,21 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             ext = "webp";
                         }
                         String location = FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE) + "/" + message.photoSize.location.volume_id + "_" + message.photoSize.location.local_id + "." + ext;
-                        putToDelayedMessages(location, message);
-                        getFileLoader().uploadFile(location, false, true, ConnectionsManager.FileTypePhoto);
-                        putToUploadingMessages(message.obj);
+                        if (!new File(location).exists() && message.obj != null) {
+                            final TLRPC.Document thumbDocument = message.obj.getDocument();
+                            final String thumbSource = message.obj.messageOwner.attachPath;
+                            if (thumbDocument != null && thumbSource != null && new File(thumbSource).exists()) {
+                                ensureMediaThumbExists(getAccountInstance(), false, thumbDocument, thumbSource, null, 0);
+                            }
+                        }
+                        if (new File(location).exists()) {
+                            putToDelayedMessages(location, message);
+                            getFileLoader().uploadFile(location, false, true, ConnectionsManager.FileTypePhoto);
+                            putToUploadingMessages(message.obj);
+                        } else {
+                            FileLog.e("Sending video without thumbnail: " + location + " is missing");
+                            performSendMessageRequest(message.sendRequest, message.obj, message.originalPath, null, message.parentObject, null, message.scheduled);
+                        }
                     }
                 } else {
                     String location = message.obj.messageOwner.attachPath;

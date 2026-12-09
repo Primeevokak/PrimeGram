@@ -1247,6 +1247,8 @@ public class ChatActivity extends BaseFragment implements
     private ThemeDelegate parentThemeDelegate;
     private ChatActivity parentChatActivity;
     public ThemeDelegate themeDelegate;
+    /** PrimeGram: the grey fallback currently drawn while the real wallpaper is still loading. */
+    private Drawable placeholderBackground;
     private ChatActivityMemberRequestsDelegate pendingRequestsDelegate;
     private final ChatMessagesMetadataController chatMessagesMetadataController = new ChatMessagesMetadataController(this);
     private TLRPC.TL_channels_sendAsPeers sendAsPeersObj;
@@ -47359,16 +47361,49 @@ public class ChatActivity extends BaseFragment implements
         if (contentView == null) {
             return;
         }
-        if (contentView.getBackgroundImage() != null) {
+        final Drawable current = contentView.getBackgroundImage();
+        final boolean currentIsPlaceholder = isPlaceholderBackground(current);
+        // A placeholder must not win over a wallpaper that has just finished loading. Upstream
+        // returned here for any non-null background, so a chat opened before the async load
+        // ended kept its grey fallback until the whole app was restarted.
+        if (current != null && !currentIsPlaceholder) {
             contentView.invalidateBackground();
             return;
         }
         final Drawable drawable = contentView.getNewDrawable();
-        if (drawable != null) {
+        final boolean drawableIsPlaceholder = drawable != null
+                && drawable == Theme.getCachedWallpaperNonBlocking() && Theme.isCachedWallpaperPlaceholder();
+        if (drawable != null && !drawableIsPlaceholder) {
+            placeholderBackground = null;
             contentView.setBackgroundImage(drawable, contentView.getNewDrawableMotion());
-        } else {
-            contentView.setBackgroundImage(Theme.createWallpaperPlaceholder(Theme.isCurrentThemeDark()), false);
+            return;
         }
+        if (current == null || currentIsPlaceholder) {
+            // The cached value is null, not a failed load: ask for it once instead of leaving the
+            // chat grey forever. loadWallpaper() ignores duplicate calls while a task is queued.
+            if (drawable == null && !Theme.isWallpaperLoading()) {
+                Theme.loadWallpaper(true);
+            }
+            final Drawable placeholder = Theme.createWallpaperPlaceholder(Theme.isCurrentThemeDark());
+            if (current == placeholderBackground && placeholderBackground != null) {
+                contentView.invalidateBackground();
+            } else {
+                placeholderBackground = placeholder;
+                contentView.setBackgroundImage(placeholder, false);
+            }
+        }
+    }
+
+    private boolean isPlaceholderBackground(Drawable drawable) {
+        if (drawable == null) {
+            return false;
+        }
+        if (drawable == placeholderBackground) {
+            return true;
+        }
+        // The drawable may have been installed by the theme delegate before this chat had a
+        // chance to remember it.
+        return drawable == Theme.getCachedWallpaperNonBlocking() && Theme.isCachedWallpaperPlaceholder();
     }
 
     private void updateBotHelpCellClick(BotHelpCell cell) {
