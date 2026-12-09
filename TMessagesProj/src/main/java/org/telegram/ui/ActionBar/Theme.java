@@ -197,6 +197,8 @@ public class Theme {
         public Boolean isWallpaperMotion;
         public Boolean isPatternWallpaper;
         public Boolean isCustomTheme;
+        /** PrimeGram: this drawable is only the grey placeholder, the real wallpaper has not loaded yet. */
+        public boolean isPlaceholder;
     }
 
     public static class ThemeAccent {
@@ -962,7 +964,12 @@ public class Theme {
             intensity = info.intensity;
             parentTheme = themeInfo;
             parentAccent = accent;
-            if (!TextUtils.isEmpty(info.fileName)) {
+            // Colour, default and theme backgrounds are built from colours/patterns and have no
+            // picture of their own. Upstream still generated a file name for them and tried to
+            // copy a file that never existed; that failure left the paired theme with an empty
+            // record and could wipe the picture the user had set there.
+            final boolean picture = info.color == 0 && !info.isDefault() && !info.isTheme();
+            if (picture && !TextUtils.isEmpty(info.fileName)) {
                 try {
                     File fromFile = WallpaperFiles.userPicture(info.fileName);
                     File toFile = WallpaperFiles.userPicture(fileName = parentTheme.generateWallpaperName(parentAccent, false));
@@ -980,7 +987,7 @@ public class Theme {
             } else {
                 fileName = "";
             }
-            if (!TextUtils.isEmpty(info.originalFileName)) {
+            if (picture && !TextUtils.isEmpty(info.originalFileName)) {
                 if (!info.originalFileName.equals(info.fileName)){
                     try {
                         File fromFile = WallpaperFiles.userPicture(info.originalFileName);
@@ -1058,7 +1065,7 @@ public class Theme {
             return isReadableWallpaperFile(fileName) || isReadableWallpaperFile(originalFileName);
         }
 
-        private static boolean isReadableWallpaperFile(String name) {
+        public static boolean isReadableWallpaperFile(String name) {
             if (TextUtils.isEmpty(name)) {
                 return false;
             }
@@ -2161,6 +2168,9 @@ public class Theme {
     public static int currentColor;
     private static Drawable wallpaper;
     private static Drawable themedWallpaper;
+    // PrimeGram: the cached drawable is the grey fallback, not a real wallpaper; a later load
+    // may still succeed, so loadWallpaper() must not treat it as final.
+    private static boolean wallpaperIsPlaceholder;
     private static int themedWallpaperFileOffset;
     private static String themedWallpaperLink;
     private static boolean isWallpaperMotion;
@@ -5813,6 +5823,7 @@ public class Theme {
                 themedWallpaperLink = null;
                 wallpaper = null;
                 themedWallpaper = null;
+                wallpaperIsPlaceholder = false;
             }
             if (!nightTheme && previousTheme == null) {
                 currentDayTheme = themeInfo;
@@ -5978,6 +5989,7 @@ public class Theme {
                 themedWallpaperLink = null;
                 wallpaper = null;
                 themedWallpaper = null;
+                wallpaperIsPlaceholder = false;
             }
             if (!nightTheme && previousTheme == null) {
                 currentDayTheme = themeInfo;
@@ -9199,6 +9211,7 @@ public class Theme {
         } else {
             themedWallpaper = null;
             wallpaper = null;
+            wallpaperIsPlaceholder = false;
             saveCurrentTheme(themeInfo, false, false, false);
             reloadWallpaper(true);
         }
@@ -9394,6 +9407,7 @@ public class Theme {
         }
         wallpaper = null;
         themedWallpaper = null;
+        wallpaperIsPlaceholder = false;
         loadWallpaper(async);
     }
 
@@ -9415,8 +9429,14 @@ public class Theme {
     }
 
     public static void loadWallpaper(boolean async) {
-        if (wallpaper != null || wallpaperLoadTask != null) {
+        if (wallpaper != null && !wallpaperIsPlaceholder || wallpaperLoadTask != null) {
             return;
+        }
+        // A stored placeholder is not a result: drop it so this load can replace it.
+        if (wallpaperIsPlaceholder) {
+            wallpaper = null;
+            themedWallpaper = null;
+            wallpaperIsPlaceholder = false;
         }
         boolean defaultTheme = currentTheme.firstAccentIsDefault && currentTheme.currentAccentId == DEFALT_THEME_ACCENT_ID;
         String patternSlug;
@@ -9491,6 +9511,7 @@ public class Theme {
         isCustomTheme = settings.isCustomTheme != null ? settings.isCustomTheme : isCustomTheme;
         patternIntensity = intensity;
         wallpaper = settings.wallpaper;
+        wallpaperIsPlaceholder = settings.isPlaceholder;
         themedWallpaper = settings.themedWallpaper;
         Drawable drawable = getCachedWallpaperNonBlocking();
         if (drawable instanceof BackgroundGradientDrawable) {
@@ -9818,6 +9839,8 @@ public class Theme {
                 settings.wallpaper = overrideWallpaper != null && overrideWallpaper.isColor() && selectedColor != 0
                         ? new ColorDrawable(selectedColor)
                         : createWallpaperPlaceholder(currentTheme.isDark());
+                settings.isPlaceholder = settings.wallpaper instanceof ColorDrawable
+                        && !(overrideWallpaper != null && overrideWallpaper.isColor() && selectedColor != 0);
             }
         }
 
@@ -10067,6 +10090,16 @@ public class Theme {
         } else {
             return wallpaper;
         }
+    }
+
+    /** PrimeGram: true while the cached drawable is only the grey fallback, not the user's wallpaper. */
+    public static boolean isCachedWallpaperPlaceholder() {
+        return wallpaperIsPlaceholder;
+    }
+
+    /** PrimeGram: true while a background wallpaper load is already queued or running. */
+    public static boolean isWallpaperLoading() {
+        return wallpaperLoadTask != null;
     }
 
     public static boolean isWallpaperMotion() {

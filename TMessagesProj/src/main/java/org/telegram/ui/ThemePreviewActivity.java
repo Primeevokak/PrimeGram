@@ -2637,8 +2637,10 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
         }
 
         Theme.OverrideWallpaperInfo wallpaperInfo = new Theme.OverrideWallpaperInfo();
-        wallpaperInfo.fileName = fileName;
-        wallpaperInfo.originalFileName = originalFileName;
+        // Only remember file names that really exist. Colour/pattern backgrounds never write a
+        // picture, and a phantom name later looked like a real wallpaper in the stored record.
+        wallpaperInfo.fileName = Theme.OverrideWallpaperInfo.isReadableWallpaperFile(fileName) ? fileName : "";
+        wallpaperInfo.originalFileName = Theme.OverrideWallpaperInfo.isReadableWallpaperFile(originalFileName) ? originalFileName : "";
         wallpaperInfo.slug = slug;
         wallpaperInfo.isBlurred = isBlurred;
         wallpaperInfo.isMotion = isMotion;
